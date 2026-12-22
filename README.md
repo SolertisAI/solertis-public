@@ -79,4 +79,5 @@ cd frontend && npx tsc --noEmit
 
 ## Licencia
 
-Ver [LICENSE](LICENSE).
+Distribuido bajo la licencia **GNU Affero General Public License v3.0 (AGPL-3.0 — Open Source)**.  
+`Copyright (c) 2026 SolertisAI (Simon Lozada)` — Ver el texto completo en [LICENSE](LICENSE).
