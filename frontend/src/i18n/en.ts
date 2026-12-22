@@ -1,0 +1,146 @@
+const en = {
+  // ── COMMON ──────────────────────────────────────────
+  "common.network": "NETWORK v1.0",
+  "common.beta": "Beta",
+  "common.docs": "DOCUMENTATION",
+  "common.docsShort": "DOCS",
+  "common.enterNetwork": "ENTER NETWORK",
+  "common.login": "LOGIN",
+  "common.enterShort": "LOGIN",
+  "common.protocolDecentralized": "DECENTRALIZED AI PROTOCOL",
+  "common.backToStart": "BACK TO HOME",
+  "common.loading": "CONNECTING TO SOLERTIS NETWORK...",
+  "common.language": "Language",
+
+  // ── HEADER (authenticated) ──────────────────────────
+  "header.search": "SEARCH NODE / RAG / COMPETITION / OWNER...",
+  "header.portalOnline": "PORTAL_ONLINE",
+  "header.notifications": "Notifications",
+  "header.markAllRead": "Mark all read",
+  "header.noNotifications": "No new notifications",
+  "header.newNode": "New Node",
+  "header.newNodeFull": "NEW NODE",
+  "header.donations": "Donate",
+  "header.donationsFull": "DONATIONS & BADGES (EARLY ADOPTER)",
+  "header.viewProfile": "View profile",
+  "header.logout": "Sign out",
+  "header.role.tecnico": "TECHNICAL",
+  "header.role.contribuidor": "SPECIALIST / CONTRIBUTOR",
+  "header.role.consumidor": "CONSUMER",
+
+  // ── FOOTER ──────────────────────────────────────────
+  "footer.protocol": "Protocol",
+  "footer.mode": "Mode",
+  "footer.phase": "Phase",
+  "footer.donations": "Donations & Early Adopter",
+  "footer.terms": "Terms & Conditions",
+
+  // ── LANDING INTERACTIVE SELECTOR & FLOWS ────────────
+  "landing.selector.prefix": "A platform for",
+  "landing.selector.middle": ", ideal for",
+  "landing.selector.roleAria": "Select your role",
+  "landing.selector.goalAria": "Select your goal",
+  "landing.selector.role.programador": "Developers",
+  "landing.selector.role.profesional": "Professionals",
+  "landing.selector.goal.ayuda": "Help at work",
+  "landing.selector.goal.monetizar": "Monetizing knowledge",
+
+  "landing.flow.badge": "3-STEP FLOW",
+  "landing.flow.guideBtn": "Guide",
+  "landing.flow.closeGuide": "Close guide",
+  "landing.flow.guidePlaceholderTitle": "Video guide coming soon",
+  "landing.flow.guidePlaceholderDesc": "We are recording the step-by-step walkthrough for this flow. Meanwhile you can enter the platform and try it in minutes.",
+
+  "landing.betaRestriction.button": "BETA RESTRICTION",
+  "landing.betaRestriction.title": "Important notice · Beta Stage (6 months)",
+  "landing.betaRestriction.body": "During this initial stage there is no withdrawal method: earned funds cannot be withdrawn and all accumulated balance will be reset to 0 when the 6-month beta ends. We hope to integrate withdrawals once the beta ends!",
+  "landing.betaRestriction.close": "Close beta restriction notice",
+
+  "landing.flow.common.step1.title": "Sign up",
+  "landing.flow.common.step1.desc": "Create your account with username and password in seconds.",
+
+  "landing.flow.devHelp.title": "Developer + Work assistant",
+  "landing.flow.devHelp.step2.title": "Search",
+  "landing.flow.devHelp.step2.desc": "Filter by domain (Law, Commerce) and pick the RAG + MCP option.",
+  "landing.flow.devHelp.step3.title": "Use it in your agents",
+  "landing.flow.devHelp.step3.desc": "Connect the RAG directly to your terminal or agent workflow.",
+
+  "landing.flow.devMonetize.title": "Developer + Monetize knowledge",
+  "landing.flow.devMonetize.step2.title": "Create a RAG",
+  "landing.flow.devMonetize.step2.desc": "Connect PDF, Doc, books, JSON, and MCP sources.",
+  "landing.flow.devMonetize.step3.title": "Monetize per query",
+  "landing.flow.devMonetize.step3.desc": "Earn automatically for every query executed on your node.",
+
+  "landing.flow.proHelp.title": "Professional + Help at work",
+  "landing.flow.proHelp.step2.title": "Search",
+  "landing.flow.proHelp.step2.desc": "Browse specialized nodes with filters like Law or Commerce.",
+  "landing.flow.proHelp.step3.title": "Chat",
+  "landing.flow.proHelp.step3.desc": "Hallucination-free answers backed by expert knowledge.",
+
+  "landing.flow.proMonetize.title": "Professional + Monetize knowledge",
+  "landing.flow.proMonetize.step2.title": "Find surveys",
+  "landing.flow.proMonetize.step2.desc": "Discover active surveys and expert calls in your field.",
+  "landing.flow.proMonetize.step3.title": "Answer surveys",
+  "landing.flow.proMonetize.step3.desc": "Share your professional judgment and get rewarded for your answers.",
+
+  // Early adopter banner
+  "home.ea.badge": "EXCLUSIVE BENEFITS PROGRAM · 6-MONTH TEST PHASE",
+  "home.ea.title": "Early Adopter Incentives",
+  "home.ea.desc": "Discover our autonomous system of badges, zero-commission benefits (even lifetime) and donation rewards.",
+  "home.ea.cta": "VIEW FULL INCENTIVES",
+
+  // CTA section
+  "home.cta.title": "Ready to deploy?",
+  "home.cta.desc": "Connect to the Solertis network. Create your first node, connect your database and start collaborating in minutes.",
+
+  // Dashboard sections
+  "home.dash.usersFound": "Users Found",
+  "home.dash.yourRags": "Your RAG's",
+  "home.dash.yourRagsSub": "Nodes you own or contribute to",
+  "home.dash.competitions": "Competitions",
+  "home.dash.competitionsSub": "Top prize pools — ranked by reward pool",
+  "home.dash.trending": "Trending Nodes",
+  "home.dash.trendingSub": "Most starred nodes in the network",
+  "home.dash.searchResults": "Search Results",
+  "home.dash.searchResultsSub": "Nodes matching your search",
+
+  // ── BRAND SLIDER ──
+  "brand.slide1.label": "SOLERTIS",
+  "brand.slide1.subtitle": "Open-source RAG platform",
+  "brand.slide2.label": "BYODB",
+  "brand.slide2.subtitle": "Each node maintains its own database",
+  "brand.slide3.label": "GATEKEEPING",
+  "brand.slide3.subtitle": "Strict role and schema validation",
+  "brand.slide4.label": "THIN PLATFORM",
+  "brand.slide4.subtitle": "The backend only orchestrates",
+
+  // ── GUEST MODE (Read-only) ──────────────────────────────
+  "guest.badge.readonly": "READ ONLY",
+  "guest.loginButton": "LOGIN / SIGN UP",
+  "guest.modal.title": "Action available after signing in",
+  "guest.modal.createAccount": "Create account / Sign in",
+  "guest.modal.keepExploring": "Keep exploring",
+  "guest.modal.close": "Close notice",
+  "guest.reason.generic": "This action requires an account to continue.",
+  "guest.reason.star": "You need to sign in to give or remove stars.",
+  "guest.reason.chat": "You need to sign in to send chat messages.",
+  "guest.reason.apiKey": "You need to sign in to generate or manage your API Keys.",
+  "guest.reason.expertSubmit": "You need to sign in to submit an evaluation or contribution.",
+  "guest.reason.newNode": "You need to sign in to create a node.",
+  "guest.reason.notifications": "You need to sign in to view your notifications.",
+  "guest.reason.createScript": "You need to sign in to create a script.",
+  "guest.reason.vote": "You need to sign in to vote.",
+  "guest.reason.download": "You need to sign in to download the notebook.",
+  "guest.reason.newTopic": "You need to sign in to create a discussion topic.",
+  "guest.reason.comment": "You need to sign in to comment.",
+  "guest.reason.contribute": "You need to sign in to submit a contribution.",
+  "guest.reason.fork": "You need to sign in to create a fork.",
+  "guest.reason.forkLike": "You need to sign in to like a fork.",
+  "guest.reason.docsFeedback": "You need to sign in to submit feedback.",
+  "guest.reason.apiTester": "You need to sign in to run queries in the API Gateway.",
+  "guest.reason.sources": "You need to sign in to manage data sources.",
+  "guest.reason.uploadNotebook": "You need to sign in to upload a notebook.",
+  "guest.reason.profile": "You need to sign in to view this profile.",
+} as const;
+
+export default en;

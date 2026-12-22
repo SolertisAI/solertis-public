@@ -1,0 +1,22 @@
+const authEn = {
+  "auth.subtitle": "Secure Access Terminal · v1.0.0",
+  "auth.loginTab": "Sign In",
+  "auth.registerTab": "Register",
+  "auth.emailLabel": "Email Address",
+  "auth.passwordLabel": "Access Password",
+  "auth.roleLabel": "Initial View Mode",
+  "auth.role.consumidor": "Consumer",
+  "auth.role.tecnico": "Technician",
+  "auth.role.contribuidor": "Contributor",
+  "auth.roleHint": "* You can switch your view mode at any time from the dashboard.",
+  "auth.acceptTermsPrefix": "I accept the ",
+  "auth.acceptTermsLink": "Terms and Conditions",
+  "auth.acceptTermsAnd": " and the ",
+  "auth.acceptDpaLink": "Data Processing Agreement (DPA)",
+  "auth.processing": "PROCESSING ACCESS...",
+  "auth.loginButton": "SIGN IN",
+  "auth.registerButton": "CREATE ACCOUNT",
+  "auth.termsDpaLink": "Terms and Conditions · DPA",
+  "auth.securityFooter": "AES-256 data encryption active · Direct connection to Supabase Auth",
+};
+export default authEn;

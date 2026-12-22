@@ -1,0 +1,146 @@
+const pt = {
+  // ── COMMON ──────────────────────────────────────────
+  "common.network": "NETWORK v1.0",
+  "common.beta": "Beta",
+  "common.docs": "DOCUMENTAÇÃO",
+  "common.docsShort": "DOCS",
+  "common.enterNetwork": "ACESSAR A REDE",
+  "common.login": "LOGIN",
+  "common.enterShort": "ENTRAR",
+  "common.protocolDecentralized": "PROTOCOLO DESCENTRALIZADO DE IA",
+  "common.backToStart": "VOLTAR AO INÍCIO",
+  "common.loading": "CONECTANDO À REDE SOLERTIS...",
+  "common.language": "Idioma",
+
+  // ── HEADER (authenticated) ──────────────────────────
+  "header.search": "BUSCAR NÓ / RAG / COMPETIÇÃO / OWNER...",
+  "header.portalOnline": "PORTAL_ONLINE",
+  "header.notifications": "Notificações",
+  "header.markAllRead": "Marcar todas como lidas",
+  "header.noNotifications": "Sem novas notificações",
+  "header.newNode": "Novo Nó",
+  "header.newNodeFull": "CRIAR NÓ",
+  "header.donations": "Doar",
+  "header.donationsFull": "DOAÇÕES E INSÍGNIAS (EARLY ADOPTER)",
+  "header.viewProfile": "Ver perfil",
+  "header.logout": "Sair",
+  "header.role.tecnico": "TÉCNICO",
+  "header.role.contribuidor": "ESPECIALISTA / CONTRIBUIDOR",
+  "header.role.consumidor": "CONSUMIDOR",
+
+  // ── FOOTER ──────────────────────────────────────────
+  "footer.protocol": "Protocolo",
+  "footer.mode": "Modo",
+  "footer.phase": "Fase",
+  "footer.donations": "Doações & Early Adopter",
+  "footer.terms": "Termos e Condições",
+
+  // ── LANDING INTERACTIVE SELECTOR & FLOWS ────────────
+  "landing.selector.prefix": "Uma página para",
+  "landing.selector.middle": ", ideal para",
+  "landing.selector.roleAria": "Selecione seu perfil",
+  "landing.selector.goalAria": "Selecione seu objetivo",
+  "landing.selector.role.programador": "Programadores",
+  "landing.selector.role.profesional": "Profissionais",
+  "landing.selector.goal.ayuda": "Ajuda no trabalho",
+  "landing.selector.goal.monetizar": "Monetizar o conhecimento",
+
+  "landing.flow.badge": "FLUXO EM 3 PASSOS",
+  "landing.flow.guideBtn": "Guia",
+  "landing.flow.closeGuide": "Fechar guia",
+  "landing.flow.guidePlaceholderTitle": "Vídeo guia em breve",
+  "landing.flow.guidePlaceholderDesc": "Estamos gravando o passo a passo para este fluxo. Enquanto isso, você pode entrar na plataforma e testar em minutos.",
+
+  "landing.betaRestriction.button": "RESTRIÇÃO BETA",
+  "landing.betaRestriction.title": "Aviso importante · Fase Beta (6 meses)",
+  "landing.betaRestriction.body": "Nesta etapa inicial não há meio de saque: o dinheiro ganho não é retirável e todo o saldo acumulado será zerado ao terminar a fase beta de 6 meses. Esperamos integrar saques ao terminar a beta!",
+  "landing.betaRestriction.close": "Fechar aviso de restrição beta",
+
+  "landing.flow.common.step1.title": "Cadastre-se",
+  "landing.flow.common.step1.desc": "Crie sua conta com usuário e senha em segundos.",
+
+  "landing.flow.devHelp.title": "Programador + Assistente no trabalho",
+  "landing.flow.devHelp.step2.title": "Busque",
+  "landing.flow.devHelp.step2.desc": "Filtre por área (Leis, Comércio) e escolha a opção RAG + MCP.",
+  "landing.flow.devHelp.step3.title": "Use nos seus agentes",
+  "landing.flow.devHelp.step3.desc": "Conecte o RAG diretamente ao seu terminal ou fluxo de agentes.",
+
+  "landing.flow.devMonetize.title": "Programador + Monetize conhecimento",
+  "landing.flow.devMonetize.step2.title": "Crie um RAG",
+  "landing.flow.devMonetize.step2.desc": "Conecte fontes PDF, Doc, livros, JSON e servidores MCP.",
+  "landing.flow.devMonetize.step3.title": "Monetize por consulta",
+  "landing.flow.devMonetize.step3.desc": "Receba automaticamente por cada consulta feita ao seu nó.",
+
+  "landing.flow.proHelp.title": "Profissional + Ajuda no trabalho",
+  "landing.flow.proHelp.step2.title": "Busque",
+  "landing.flow.proHelp.step2.desc": "Explore nós especializados com filtros como Leis ou Comércio.",
+  "landing.flow.proHelp.step3.title": "Converse",
+  "landing.flow.proHelp.step3.desc": "Respostas sem alucinações com base em conhecimento especialista.",
+
+  "landing.flow.proMonetize.title": "Profissional + Monetize conhecimento",
+  "landing.flow.proMonetize.step2.title": "Busque pesquisas",
+  "landing.flow.proMonetize.step2.desc": "Encontre pesquisas e chamadas ativas na sua área de atuação.",
+  "landing.flow.proMonetize.step3.title": "Responda pesquisas",
+  "landing.flow.proMonetize.step3.desc": "Compartilhe seu critério profissional e ganhe recompensas.",
+
+  // Early adopter banner
+  "home.ea.badge": "PROGRAMA DE BENEFÍCIOS EXCLUSIVO · FASE DE TESTES 6 MESES",
+  "home.ea.title": "Incentivos para early adopters",
+  "home.ea.desc": "Descubra nosso sistema autônomo de insígnias, benefícios de zero comissões (até vitalícios) e recompensas por doações.",
+  "home.ea.cta": "VER INCENTIVOS COMPLETOS",
+
+  // CTA section
+  "home.cta.title": "Pronto para implantar?",
+  "home.cta.desc": "Conecte-se à rede Solertis. Crie seu primeiro nó, conecte seu banco de dados e comece a colaborar em minutos.",
+
+  // Dashboard sections
+  "home.dash.usersFound": "Usuários Encontrados",
+  "home.dash.yourRags": "Seus RAGs",
+  "home.dash.yourRagsSub": "Nós que você possui ou contribui",
+  "home.dash.competitions": "Competições",
+  "home.dash.competitionsSub": "Maiores premiações — ranqueadas por valor do prêmio",
+  "home.dash.trending": "Nós em Alta",
+  "home.dash.trendingSub": "Nós mais favoritados da rede",
+  "home.dash.searchResults": "Resultados da Busca",
+  "home.dash.searchResultsSub": "Nós que correspondem à sua busca",
+
+  // ── BRAND SLIDER ──
+  "brand.slide1.label": "SOLERTIS",
+  "brand.slide1.subtitle": "Plataforma RAG de código aberto",
+  "brand.slide2.label": "BYODB",
+  "brand.slide2.subtitle": "Cada nó mantém seu próprio banco de dados",
+  "brand.slide3.label": "GATEKEEPING",
+  "brand.slide3.subtitle": "Validação rigorosa de funções e esquemas",
+  "brand.slide4.label": "THIN PLATFORM",
+  "brand.slide4.subtitle": "O backend apenas orquestra",
+
+  // ── GUEST MODE (Somente Leitura) ────────────────────────
+  "guest.badge.readonly": "SOMENTE LEITURA",
+  "guest.loginButton": "LOGIN / REGISTRO",
+  "guest.modal.title": "Ação disponível após entrar",
+  "guest.modal.createAccount": "Criar conta / Entrar",
+  "guest.modal.keepExploring": "Continuar explorando",
+  "guest.modal.close": "Fechar aviso",
+  "guest.reason.generic": "Esta ação requer uma conta para continuar.",
+  "guest.reason.star": "Você precisa entrar para dar ou remover estrelas.",
+  "guest.reason.chat": "Você precisa entrar para enviar mensagens no chat.",
+  "guest.reason.apiKey": "Você precisa entrar para gerar ou gerenciar suas API Keys.",
+  "guest.reason.expertSubmit": "Você precisa entrar para enviar uma avaliação ou contribuição.",
+  "guest.reason.newNode": "Você precisa entrar para criar um nó.",
+  "guest.reason.notifications": "Você precisa entrar para ver suas notificações.",
+  "guest.reason.createScript": "Você precisa entrar para criar um script.",
+  "guest.reason.vote": "Você precisa entrar para votar.",
+  "guest.reason.download": "Você precisa entrar para baixar o notebook.",
+  "guest.reason.newTopic": "Você precisa entrar para criar um tópico de discussão.",
+  "guest.reason.comment": "Você precisa entrar para comentar.",
+  "guest.reason.contribute": "Você precisa entrar para enviar uma contribuição.",
+  "guest.reason.fork": "Você precisa entrar para criar um fork.",
+  "guest.reason.forkLike": "Você precisa entrar para curtir um fork.",
+  "guest.reason.docsFeedback": "Você precisa entrar para enviar feedback.",
+  "guest.reason.apiTester": "Você precisa entrar para executar consultas no API Gateway.",
+  "guest.reason.sources": "Você precisa entrar para gerenciar as fontes de dados.",
+  "guest.reason.uploadNotebook": "Você precisa entrar para enviar um notebook.",
+  "guest.reason.profile": "Você precisa entrar para ver este perfil.",
+} as const;
+
+export default pt;

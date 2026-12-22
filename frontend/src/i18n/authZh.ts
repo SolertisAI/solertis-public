@@ -1,0 +1,22 @@
+const authZh = {
+  "auth.subtitle": "安全访问终端 · v1.0.0",
+  "auth.loginTab": "登录",
+  "auth.registerTab": "注册",
+  "auth.emailLabel": "电子邮件地址",
+  "auth.passwordLabel": "访问密码",
+  "auth.roleLabel": "初始视图模式",
+  "auth.role.consumidor": "消费者",
+  "auth.role.tecnico": "技术员",
+  "auth.role.contribuidor": "贡献者",
+  "auth.roleHint": "* 您可以随时在仪表板中切换视图模式。",
+  "auth.acceptTermsPrefix": "我接受",
+  "auth.acceptTermsLink": "条款和条件",
+  "auth.acceptTermsAnd": "和",
+  "auth.acceptDpaLink": "数据处理协议 (DPA)",
+  "auth.processing": "正在处理访问...",
+  "auth.loginButton": "登录",
+  "auth.registerButton": "创建账户",
+  "auth.termsDpaLink": "条款和条件 · DPA",
+  "auth.securityFooter": "AES-256 数据加密已激活 · 直接连接到 Supabase Auth",
+};
+export default authZh;

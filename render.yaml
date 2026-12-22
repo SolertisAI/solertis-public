@@ -1,0 +1,105 @@
+services:
+  # 1. API Backend principal (requiere plan starter+ en Render para conectar por red privada al Private Service Neo4j)
+  - type: web
+    name: solertis-backend
+    env: node
+    region: oregon
+    plan: starter
+    buildCommand: npm install --prefix backend
+    startCommand: node backend/index.js
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: PORT
+        value: "5000"
+      - key: NODE_ENV
+        value: "production"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      # Capa 1: AuraDB Free Personal (RAGs oficiales de lanzamiento)
+      - key: AURA_PERSONAL_NEO4J_URI
+        sync: false
+      - key: AURA_PERSONAL_NEO4J_USER
+        sync: false
+      - key: AURA_PERSONAL_NEO4J_PASSWORD
+        sync: false
+      - key: AURA_PERSONAL_NEO4J_DATABASE
+        sync: false
+      # Capa 2: Neo4j Community Auto-hospedado en Render Private Network (render_community)
+      - key: COMMUNITY_NEO4J_URI
+        value: "bolt://solertis-neo4j-community:7687"
+      - key: COMMUNITY_NEO4J_USER
+        value: "neo4j"
+      - key: COMMUNITY_NEO4J_PASSWORD
+        sync: false
+      - key: COMMUNITY_NEO4J_DATABASE
+        value: "neo4j"
+      - key: COMMUNITY_MAX_BYTES
+        value: "1610612736"
+      - key: COMMUNITY_MAX_NODES
+        value: "180000"
+      - key: COMMUNITY_HARD_CAP_RATIO
+        value: "0.85"
+      - key: PAYPAL_CLIENT_ID
+        sync: false
+      - key: PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: PAYPAL_WEBHOOK_ID
+        sync: false
+      - key: PAYPAL_WEBHOOK_SECRET
+        sync: false
+      - key: PAYPAL_ENV
+        value: "sandbox"
+      # Monitoreo Autónomo ($0) y Alertas — SystemHealthGovernor
+      - key: CONTAINER_MEMORY_LIMIT_MB
+        value: "512"
+      - key: DAILY_SUBSIDIZED_LLM_MAX_CALLS
+        value: "1000"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: EDGE_AI_E5_PREFIXES_ENABLED
+        value: "true"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: ALERT_WEBHOOK_URL
+        sync: false
+      - key: ALERT_COOLDOWN_MS
+        value: "900000"
+
+  # 2. Capa Comunitaria Gratuita Multi-Tenant (Neo4j 5 Community Edition — Private Service + Persistent Disk)
+  - type: pserv
+    name: solertis-neo4j-community
+    runtime: docker
+    region: oregon
+    plan: standard
+    dockerfilePath: ./deploy/neo4j-community/Dockerfile
+    dockerContext: ./deploy/neo4j-community
+    disk:
+      name: neo4j-community-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: NEO4J_AUTH
+        sync: false
+      - key: NEO4J_PASSWORD
+        sync: false
+      - key: NEO4J_server_memory_heap_initial__size
+        value: "512m"
+      - key: NEO4J_server_memory_heap_max__size
+        value: "768m"
+      - key: NEO4J_server_memory_pagecache_size
+        value: "450m"
+      - key: NEO4J_db_transaction_timeout
+        value: "15s"
+      - key: NEO4J_db_memory_transaction_total_max
+        value: "256m"
+      - key: NEO4J_db_memory_transaction_max
+        value: "64m"

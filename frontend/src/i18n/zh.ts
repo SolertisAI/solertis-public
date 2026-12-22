@@ -1,0 +1,146 @@
+const zh = {
+  // ── COMMON ──────────────────────────────────────────
+  "common.network": "网络 v1.0",
+  "common.beta": "Beta",
+  "common.docs": "文档",
+  "common.docsShort": "文档",
+  "common.enterNetwork": "进入网络",
+  "common.login": "登录",
+  "common.enterShort": "登录",
+  "common.protocolDecentralized": "去中心化 AI 协议",
+  "common.backToStart": "返回首页",
+  "common.loading": "正在连接到 SOLERTIS 网络...",
+  "common.language": "语言",
+
+  // ── HEADER (authenticated) ──────────────────────────
+  "header.search": "搜索节点 / RAG / 竞赛 / 所有者...",
+  "header.portalOnline": "门户在线",
+  "header.notifications": "通知",
+  "header.markAllRead": "全部标为已读",
+  "header.noNotifications": "暂无新通知",
+  "header.newNode": "新节点",
+  "header.newNodeFull": "创建节点",
+  "header.donations": "捐款",
+  "header.donationsFull": "捐款与徽章 (早期采用者)",
+  "header.viewProfile": "查看个人资料",
+  "header.logout": "退出登录",
+  "header.role.tecnico": "技术人员",
+  "header.role.contribuidor": "专家 / 贡献者",
+  "header.role.consumidor": "消费者",
+
+  // ── FOOTER ──────────────────────────────────────────
+  "footer.protocol": "协议",
+  "footer.mode": "模式",
+  "footer.phase": "阶段",
+  "footer.donations": "捐款与早期采用者",
+  "footer.terms": "条款与条件",
+
+  // ── LANDING INTERACTIVE SELECTOR & FLOWS ────────────
+  "landing.selector.prefix": "一个面向",
+  "landing.selector.middle": "的平台，最适合",
+  "landing.selector.roleAria": "选择你的身份",
+  "landing.selector.goalAria": "选择你的目标",
+  "landing.selector.role.programador": "开发者",
+  "landing.selector.role.profesional": "专业人士",
+  "landing.selector.goal.ayuda": "工作助手",
+  "landing.selector.goal.monetizar": "知识变现",
+
+  "landing.flow.badge": "3 步流程",
+  "landing.flow.guideBtn": "指南",
+  "landing.flow.closeGuide": "关闭指南",
+  "landing.flow.guidePlaceholderTitle": "视频指南即将上线",
+  "landing.flow.guidePlaceholderDesc": "我们正在录制此流程的分步演示视频。在此期间，你可以直接进入平台体验。",
+
+  "landing.betaRestriction.button": "BETA 限制",
+  "landing.betaRestriction.title": "重要提示 · Beta 测试阶段（6 个月）",
+  "landing.betaRestriction.body": "在当前初期阶段暂不支持提现：赚取的资金不可提取，且所有累计余额将在 6 个月 Beta 测试结束时清零。我们希望在 Beta 结束后上线提现功能！",
+  "landing.betaRestriction.close": "关闭 Beta 限制提示",
+
+  "landing.flow.common.step1.title": "注册",
+  "landing.flow.common.step1.desc": "几秒内用用户名和密码创建你的账号。",
+
+  "landing.flow.devHelp.title": "开发者 + 工作助手",
+  "landing.flow.devHelp.step2.title": "搜索",
+  "landing.flow.devHelp.step2.desc": "按领域筛选（法律、商业），选择 RAG + MCP 选项。",
+  "landing.flow.devHelp.step3.title": "在你的智能体中使用",
+  "landing.flow.devHelp.step3.desc": "将 RAG 直接连接到你的终端或智能体工作流。",
+
+  "landing.flow.devMonetize.title": "开发者 + 知识变现",
+  "landing.flow.devMonetize.step2.title": "创建 RAG",
+  "landing.flow.devMonetize.step2.desc": "接入 PDF、文档、书籍、JSON 和 MCP 数据源。",
+  "landing.flow.devMonetize.step3.title": "按次查询变现",
+  "landing.flow.devMonetize.step3.desc": "每次对你的节点发起查询都会自动获得收益。",
+
+  "landing.flow.proHelp.title": "专业人士 + 工作助手",
+  "landing.flow.proHelp.step2.title": "搜索",
+  "landing.flow.proHelp.step2.desc": "使用法律、商业等标签浏览专业知识节点。",
+  "landing.flow.proHelp.step3.title": "对话",
+  "landing.flow.proHelp.step3.desc": "无幻觉回答，背后是真实专家知识支撑。",
+
+  "landing.flow.proMonetize.title": "专业人士 + 知识变现",
+  "landing.flow.proMonetize.step2.title": "寻找问卷",
+  "landing.flow.proMonetize.step2.desc": "发现你所在专业领域的活跃问卷与任务。",
+  "landing.flow.proMonetize.step3.title": "回答问卷",
+  "landing.flow.proMonetize.step3.desc": "贡献你的专业见解并获取相应奖励。",
+
+  // Early adopter banner
+  "home.ea.badge": "独家福利计划 · 6 个月测试阶段",
+  "home.ea.title": "早期采用者激励",
+  "home.ea.desc": "了解我们的自主徽章系统、零佣金福利（最高可终身享有）和捐赠奖励。",
+  "home.ea.cta": "查看完整激励计划",
+
+  // CTA section
+  "home.cta.title": "准备好部署了吗？",
+  "home.cta.desc": "连接到 Solertis 网络。创建你的第一个节点，连接你的数据库，几分钟内开始协作。",
+
+  // Dashboard sections
+  "home.dash.usersFound": "找到的用户",
+  "home.dash.yourRags": "你的 RAG",
+  "home.dash.yourRagsSub": "你拥有或贡献的节点",
+  "home.dash.competitions": "竞赛",
+  "home.dash.competitionsSub": "顶级奖池 — 按奖励池排名",
+  "home.dash.trending": "热门节点",
+  "home.dash.trendingSub": "网络中最受关注的节点",
+  "home.dash.searchResults": "搜索结果",
+  "home.dash.searchResultsSub": "与你的搜索匹配的节点",
+
+  // ── BRAND SLIDER ──
+  "brand.slide1.label": "SOLERTIS",
+  "brand.slide1.subtitle": "开源 RAG 平台",
+  "brand.slide2.label": "BYODB",
+  "brand.slide2.subtitle": "每个节点维护自己的数据库",
+  "brand.slide3.label": "GATEKEEPING",
+  "brand.slide3.subtitle": "严格的角色和模式验证",
+  "brand.slide4.label": "THIN PLATFORM",
+  "brand.slide4.subtitle": "后端仅负责编排",
+
+  // ── GUEST MODE（只读）──────────────────────────────────
+  "guest.badge.readonly": "只读",
+  "guest.loginButton": "登录 / 注册",
+  "guest.modal.title": "登录后可用",
+  "guest.modal.createAccount": "创建账户 / 登录",
+  "guest.modal.keepExploring": "继续浏览",
+  "guest.modal.close": "关闭提示",
+  "guest.reason.generic": "此操作需要账户才能继续。",
+  "guest.reason.star": "你需要登录才能添加或移除星标。",
+  "guest.reason.chat": "你需要登录才能在聊天中发送消息。",
+  "guest.reason.apiKey": "你需要登录才能生成或管理你的 API Key。",
+  "guest.reason.expertSubmit": "你需要登录才能提交评估或贡献。",
+  "guest.reason.newNode": "你需要登录才能创建节点。",
+  "guest.reason.notifications": "你需要登录才能查看通知。",
+  "guest.reason.createScript": "你需要登录才能创建脚本。",
+  "guest.reason.vote": "你需要登录才能投票。",
+  "guest.reason.download": "你需要登录才能下载 notebook。",
+  "guest.reason.newTopic": "你需要登录才能创建讨论主题。",
+  "guest.reason.comment": "你需要登录才能评论。",
+  "guest.reason.contribute": "你需要登录才能提交贡献。",
+  "guest.reason.fork": "你需要登录才能创建 fork。",
+  "guest.reason.forkLike": "你需要登录才能给 fork 点赞。",
+  "guest.reason.docsFeedback": "你需要登录才能提交反馈。",
+  "guest.reason.apiTester": "你需要登录才能在 API Gateway 中运行查询。",
+  "guest.reason.sources": "你需要登录才能管理数据源。",
+  "guest.reason.uploadNotebook": "你需要登录才能上传 notebook。",
+  "guest.reason.profile": "你需要登录才能查看此个人资料。",
+} as const;
+
+export default zh;

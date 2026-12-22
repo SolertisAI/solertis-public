@@ -1,0 +1,146 @@
+const es = {
+  // ── COMMON ──────────────────────────────────────────
+  "common.network": "NETWORK v1.0",
+  "common.beta": "Beta",
+  "common.docs": "DOCUMENTACIÓN",
+  "common.docsShort": "DOCS",
+  "common.enterNetwork": "ACCEDER A LA RED",
+  "common.login": "LOGIN",
+  "common.enterShort": "INGRESAR",
+  "common.protocolDecentralized": "PROTOCOLO DESCENTRALIZADO DE IA",
+  "common.backToStart": "VOLVER AL INICIO",
+  "common.loading": "CONECTANDO A LA RED SOLERTIS...",
+  "common.language": "Idioma",
+
+  // ── HEADER (authenticated) ──────────────────────────
+  "header.search": "BUSCAR NODO / RAG / COMPETICIÓN / OWNER...",
+  "header.portalOnline": "PORTAL_ONLINE",
+  "header.notifications": "Notificaciones",
+  "header.markAllRead": "Marcar todo leído",
+  "header.noNotifications": "Sin notificaciones nuevas",
+  "header.newNode": "New Node",
+  "header.newNodeFull": "CREAR NODO",
+  "header.donations": "Donar",
+  "header.donationsFull": "DONACIONES E INSIGNIAS (EARLY ADOPTER)",
+  "header.viewProfile": "Ver perfil",
+  "header.logout": "Cerrar sesión",
+  "header.role.tecnico": "TÉCNICO",
+  "header.role.contribuidor": "ESPECIALISTA / CONTRIBUIDOR",
+  "header.role.consumidor": "CONSUMIDOR",
+
+  // ── FOOTER ──────────────────────────────────────────
+  "footer.protocol": "Protocol",
+  "footer.mode": "Mode",
+  "footer.phase": "Phase",
+  "footer.donations": "Donaciones & Early Adopter",
+  "footer.terms": "Términos y Condiciones",
+
+  // ── LANDING INTERACTIVE SELECTOR & FLOWS ────────────
+  "landing.selector.prefix": "Una página para",
+  "landing.selector.middle": ", ideal para",
+  "landing.selector.roleAria": "Selecciona tu perfil",
+  "landing.selector.goalAria": "Selecciona tu objetivo",
+  "landing.selector.role.programador": "Programadores",
+  "landing.selector.role.profesional": "Profesionales",
+  "landing.selector.goal.ayuda": "Ayuda en el trabajo",
+  "landing.selector.goal.monetizar": "Monetizar el conocimiento",
+
+  "landing.flow.badge": "FLUJO EN 3 PASOS",
+  "landing.flow.guideBtn": "Guía",
+  "landing.flow.closeGuide": "Cerrar guía",
+  "landing.flow.guidePlaceholderTitle": "Video guía próximamente",
+  "landing.flow.guidePlaceholderDesc": "Estamos grabando el recorrido paso a paso para este flujo. Mientras tanto puedes entrar a la plataforma y probarlo en minutos.",
+
+  "landing.betaRestriction.button": "RESTRICCIÓN BETA",
+  "landing.betaRestriction.title": "Aviso importante · Etapa Beta (6 meses)",
+  "landing.betaRestriction.body": "En esta etapa inicial no contamos con medio de extracción de fondos: el dinero ganado no es retirable y todo el saldo acumulado será reseteado a 0 al terminar la beta de 6 meses. ¡Esperamos al terminar la beta integrar retiros!",
+  "landing.betaRestriction.close": "Cerrar aviso de restricción beta",
+
+  "landing.flow.common.step1.title": "Regístrate",
+  "landing.flow.common.step1.desc": "Crea tu cuenta con usuario y contraseña en segundos.",
+
+  "landing.flow.devHelp.title": "Programador + Ayudante en el trabajo",
+  "landing.flow.devHelp.step2.title": "Busca",
+  "landing.flow.devHelp.step2.desc": "Filtra por dominio (Leyes, Comercio) y elige la opción RAG + MCP.",
+  "landing.flow.devHelp.step3.title": "Úsalo en tus agentes",
+  "landing.flow.devHelp.step3.desc": "Conecta el RAG directamente a tu terminal o flujo de agentes.",
+
+  "landing.flow.devMonetize.title": "Programador + Monetiza conocimiento",
+  "landing.flow.devMonetize.step2.title": "Crea un RAG",
+  "landing.flow.devMonetize.step2.desc": "Conecta fuentes PDF, Doc, libros, JSON y servidores MCP.",
+  "landing.flow.devMonetize.step3.title": "Monetiza por consulta",
+  "landing.flow.devMonetize.step3.desc": "Cobra automáticamente por cada consulta realizada a tu nodo.",
+
+  "landing.flow.proHelp.title": "Profesional + Ayuda en el trabajo",
+  "landing.flow.proHelp.step2.title": "Busca",
+  "landing.flow.proHelp.step2.desc": "Explora nodos especializados con filtros como Leyes o Comercio.",
+  "landing.flow.proHelp.step3.title": "Chatea",
+  "landing.flow.proHelp.step3.desc": "Respuestas sin alucinaciones respaldadas por conocimiento experto.",
+
+  "landing.flow.proMonetize.title": "Profesional + Monetiza conocimiento",
+  "landing.flow.proMonetize.step2.title": "Busca encuestas",
+  "landing.flow.proMonetize.step2.desc": "Encuentra convocatorias y encuestas activas en tu especialidad.",
+  "landing.flow.proMonetize.step3.title": "Responde encuestas",
+  "landing.flow.proMonetize.step3.desc": "Aporta tu criterio profesional y recibe recompensas por tus respuestas.",
+
+  // Early adopter banner
+  "home.ea.badge": "PROGRAMA DE BENEFICIOS EXCLUSIVO · FASE DE PRUEBA 6 MESES",
+  "home.ea.title": "Incentivos a early adopter",
+  "home.ea.desc": "Descubre nuestro sistema autónomo de insignias, beneficios de cero comisiones (hasta de por vida) y recompensas por donaciones.",
+  "home.ea.cta": "VER INCENTIVOS COMPLETOS",
+
+  // CTA section
+  "home.cta.title": "¿Listo para desplegar?",
+  "home.cta.desc": "Conéctate a la red Solertis. Crea tu primer nodo, conecta tu base de datos y empieza a colaborar en minutos.",
+
+  // Dashboard sections
+  "home.dash.usersFound": "Usuarios Encontrados",
+  "home.dash.yourRags": "Your RAG's",
+  "home.dash.yourRagsSub": "Nodes you own or contribute to",
+  "home.dash.competitions": "Competitions",
+  "home.dash.competitionsSub": "Top prize pools — ranked by reward pool",
+  "home.dash.trending": "Trending Nodes",
+  "home.dash.trendingSub": "Most starred nodes in the network",
+  "home.dash.searchResults": "Resultados de Búsqueda",
+  "home.dash.searchResultsSub": "Nodos que coinciden con tu búsqueda",
+
+  // ── BRAND SLIDER ──
+  "brand.slide1.label": "SOLERTIS",
+  "brand.slide1.subtitle": "Plataforma RAG de código abierto",
+  "brand.slide2.label": "BYODB",
+  "brand.slide2.subtitle": "Cada nodo mantiene su propia base de datos",
+  "brand.slide3.label": "GATEKEEPING",
+  "brand.slide3.subtitle": "Validación estricta de roles y esquemas",
+  "brand.slide4.label": "THIN PLATFORM",
+  "brand.slide4.subtitle": "El backend solo orquesta",
+
+  // ── GUEST MODE (Solo Lectura) ──────────────────────────
+  "guest.badge.readonly": "SOLO LECTURA",
+  "guest.loginButton": "LOGIN / REGISTRO",
+  "guest.modal.title": "Acción disponible al iniciar sesión",
+  "guest.modal.createAccount": "Crear cuenta / Iniciar sesión",
+  "guest.modal.keepExploring": "Seguir explorando",
+  "guest.modal.close": "Cerrar aviso",
+  "guest.reason.generic": "Esta acción requiere una cuenta para continuar.",
+  "guest.reason.star": "Necesitas iniciar sesión para dar o quitar estrellas.",
+  "guest.reason.chat": "Necesitas iniciar sesión para enviar mensajes en el chat.",
+  "guest.reason.apiKey": "Necesitas iniciar sesión para generar o gestionar tus API Keys.",
+  "guest.reason.expertSubmit": "Necesitas iniciar sesión para enviar una evaluación o aporte.",
+  "guest.reason.newNode": "Necesitas iniciar sesión para crear un nodo.",
+  "guest.reason.notifications": "Necesitas iniciar sesión para ver tus notificaciones.",
+  "guest.reason.createScript": "Necesitas iniciar sesión para crear un script.",
+  "guest.reason.vote": "Necesitas iniciar sesión para votar.",
+  "guest.reason.download": "Necesitas iniciar sesión para descargar el notebook.",
+  "guest.reason.newTopic": "Necesitas iniciar sesión para crear un tema de discusión.",
+  "guest.reason.comment": "Necesitas iniciar sesión para comentar.",
+  "guest.reason.contribute": "Necesitas iniciar sesión para enviar una contribución.",
+  "guest.reason.fork": "Necesitas iniciar sesión para crear un fork.",
+  "guest.reason.forkLike": "Necesitas iniciar sesión para dar like a un fork.",
+  "guest.reason.docsFeedback": "Necesitas iniciar sesión para enviar comentarios.",
+  "guest.reason.apiTester": "Necesitas iniciar sesión para ejecutar consultas en el API Gateway.",
+  "guest.reason.sources": "Necesitas iniciar sesión para gestionar las fuentes de datos.",
+  "guest.reason.uploadNotebook": "Necesitas iniciar sesión para subir un notebook.",
+  "guest.reason.profile": "Necesitas iniciar sesión para ver este perfil.",
+} as const;
+
+export default es;

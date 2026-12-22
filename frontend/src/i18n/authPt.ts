@@ -1,0 +1,22 @@
+const authPt = {
+  "auth.subtitle": "Terminal de Acesso Seguro · v1.0.0",
+  "auth.loginTab": "Entrar",
+  "auth.registerTab": "Registrar-se",
+  "auth.emailLabel": "Endereço de Email",
+  "auth.passwordLabel": "Senha de Acesso",
+  "auth.roleLabel": "Modo de Visualização Inicial",
+  "auth.role.consumidor": "Consumidor",
+  "auth.role.tecnico": "Técnico",
+  "auth.role.contribuidor": "Contribuidor",
+  "auth.roleHint": "* Você pode alternar seu modo de visualização a qualquer momento no painel.",
+  "auth.acceptTermsPrefix": "Aceito os ",
+  "auth.acceptTermsLink": "Termos e Condições",
+  "auth.acceptTermsAnd": " e o ",
+  "auth.acceptDpaLink": "Acordo de Processamento de Dados (DPA)",
+  "auth.processing": "PROCESSANDO ACESSO...",
+  "auth.loginButton": "ENTRAR",
+  "auth.registerButton": "CRIAR CONTA",
+  "auth.termsDpaLink": "Termos e Condições · DPA",
+  "auth.securityFooter": "Criptografia de dados AES-256 ativa · Conexão direta ao Supabase Auth",
+};
+export default authPt;

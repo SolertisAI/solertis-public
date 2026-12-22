@@ -1,0 +1,4 @@
+ALTER TABLE rag_nodes
+  DROP COLUMN IF EXISTS accent,
+  DROP COLUMN IF EXISTS trust,
+  DROP COLUMN IF EXISTS context_window;

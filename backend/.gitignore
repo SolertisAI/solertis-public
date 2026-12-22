@@ -1,0 +1,22 @@
+# Solertis Backend - Git Ignore
+# Excluir dependencias y archivos generados/sensibles en el backend
+
+# Dependencias
+node_modules/
+
+# Archivos de entorno y credenciales sensibles (¡MUY IMPORTANTE!)
+.env
+
+# Archivos temporales de base de datos y logs de desarrollo
+:memory:
+*.db
+*.sqlite
+*.log
+npm-debug.log*
+
+# Cobertura de tests
+coverage/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
