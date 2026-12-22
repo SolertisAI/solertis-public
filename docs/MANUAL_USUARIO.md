@@ -1,12 +1,12 @@
-# 📘 Manual del Usuario Final - OpenRAG
+# 📘 Manual del Usuario Final - Solertis
 
-Bienvenido a **OpenRAG**, la plataforma descentralizada para la creación, exploración, evaluación y consumo de Nodos de Generación Aumentada por Recuperación (RAG) basados en bases de datos de conocimiento y grafos.
+Bienvenido a **Solertis**, la plataforma descentralizada para la creación, exploración, evaluación y consumo de Nodos de Generación Aumentada por Recuperación (RAG) basados en bases de datos de conocimiento y grafos.
 
 ---
 
-## 1. 💡 ¿Qué es OpenRAG y por qué utilizarlo?
+## 1. 💡 ¿Qué es Solertis y por qué utilizarlo?
 
-OpenRAG es una plataforma diseñada para conectar a tres actores clave en el ecosistema de IA:
+Solertis es una plataforma diseñada para conectar a tres actores clave en el ecosistema de IA:
 1. **Consumidores**: Personas o aplicaciones que necesitan respuestas precisas y verificables sobre fuentes de información específicas.
 2. **Contribuidores / Especialistas**: Usuarios que aportan datos, corrigen respuestas y ayudan a entrenar y calibrar la precisión de los datos.
 3. **Técnicos / Creadores**: Ingenieros y desarrolladores que diseñan, despliegan y monetizan nodos RAG y herramientas MCP.
