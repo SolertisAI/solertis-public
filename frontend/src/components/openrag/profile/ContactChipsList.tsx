@@ -3,28 +3,76 @@
 import { Mail, MapPin, Globe, Github, Twitter, Linkedin } from "lucide-react";
 import type { UserProfile } from "@/data/profile";
 
+const MAX_URL_LENGTH = 2048;
+
+export function getSafeHttpUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_URL_LENGTH) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 interface ContactChipsListProps {
   profile: UserProfile;
 }
 
 export function ContactChipsList({ profile }: ContactChipsListProps) {
+  const safeEmail = profile.email?.trim();
+  const safeWebsite = getSafeHttpUrl(profile.website);
+  const githubHandle = profile.socials.github?.trim().replace(/^@+/, "");
+  const twitterHandle = profile.socials.twitter?.trim().replace(/^@+/, "");
+  const linkedinHandle = profile.socials.linkedin?.trim().replace(/^@+/, "");
+
   return (
     <div className="flex flex-wrap gap-3">
-      <ContactChip icon={Mail} value={profile.email} href={`mailto:${profile.email}`} />
+      {safeEmail && (
+        <ContactChip icon={Mail} value={safeEmail} href={`mailto:${safeEmail}`} />
+      )}
       {profile.location && (
         <ContactChip icon={MapPin} value={profile.location} />
       )}
-      {profile.website && (
-        <ContactChip icon={Globe} value={profile.website} href={profile.website} external />
+      {safeWebsite && (
+        <ContactChip
+          icon={Globe}
+          value={profile.website.trim()}
+          href={safeWebsite}
+          external
+        />
       )}
-      {profile.socials.github && (
-        <ContactChip icon={Github} value={`@${profile.socials.github}`} href={`https://github.com/${profile.socials.github}`} external />
+      {githubHandle && (
+        <ContactChip
+          icon={Github}
+          value={`@${githubHandle}`}
+          href={`https://github.com/${encodeURIComponent(githubHandle)}`}
+          external
+        />
       )}
-      {profile.socials.twitter && (
-        <ContactChip icon={Twitter} value={`@${profile.socials.twitter}`} href={`https://x.com/${profile.socials.twitter}`} external />
+      {twitterHandle && (
+        <ContactChip
+          icon={Twitter}
+          value={`@${twitterHandle}`}
+          href={`https://x.com/${encodeURIComponent(twitterHandle)}`}
+          external
+        />
       )}
-      {profile.socials.linkedin && (
-        <ContactChip icon={Linkedin} value={`in/${profile.socials.linkedin}`} href={`https://linkedin.com/in/${profile.socials.linkedin}`} external />
+      {linkedinHandle && (
+        <ContactChip
+          icon={Linkedin}
+          value={`in/${linkedinHandle}`}
+          href={`https://linkedin.com/in/${encodeURIComponent(linkedinHandle)}`}
+          external
+        />
       )}
     </div>
   );
@@ -54,7 +102,7 @@ function ContactChip({
       <a
         href={href}
         target={external ? "_blank" : undefined}
-        rel={external ? "noreferrer" : undefined}
+        rel={external ? "noopener noreferrer" : undefined}
         className="flex items-center gap-1.5 border border-white/8 bg-black/30 px-2 py-1 transition-colors hover:border-[var(--accent-cyan)] hover:text-[var(--accent-cyan)]"
       >
         {content}

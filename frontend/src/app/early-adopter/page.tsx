@@ -22,6 +22,7 @@ import { ClarityTracker } from "@/components/landing/ClarityTracker";
 import { Footer } from "@/components/openrag/Footer";
 import { useLanguage } from "@/context/LanguageContext";
 import { LanguageToggle } from "@/components/ui/LanguageToggle";
+import { renderTextWithStrong } from "@/lib/renderTextWithStrong";
 
 export default function EarlyAdopterPage() {
   const { t } = useLanguage();
@@ -211,9 +212,9 @@ export default function EarlyAdopterPage() {
                   {t("ea.registration.title")}<span className="text-[#00f2ff]">{t("ea.registration.titleHighlight")}</span>
                 </h2>
 
-                <p className="mono mt-4 text-xs sm:text-sm md:text-base leading-relaxed text-white/80"
-                   dangerouslySetInnerHTML={{ __html: t("ea.registration.desc") }}
-                ></p>
+                <p className="mono mt-4 text-xs sm:text-sm md:text-base leading-relaxed text-white/80">
+                  {renderTextWithStrong(t("ea.registration.desc"))}
+                </p>
               </div>
 
                 <div className="flex-shrink-0 text-center flex flex-col sm:flex-row md:flex-col gap-3">
@@ -381,9 +382,9 @@ export default function EarlyAdopterPage() {
             <h2 className="title-friendly mt-2 text-3xl sm:text-4xl md:text-5xl font-bold text-white">
               {t("ea.donations.title")}
             </h2>
-            <p className="mono mt-3 text-xs sm:text-sm md:text-base text-white/60 max-w-3xl mx-auto"
-               dangerouslySetInnerHTML={{ __html: t("ea.donations.subtitle") }}
-            ></p>
+            <p className="mono mt-3 text-xs sm:text-sm md:text-base text-white/60 max-w-3xl mx-auto">
+              {renderTextWithStrong(t("ea.donations.subtitle"))}
+            </p>
           </div>
 
           <div className="grid gap-8 sm:grid-cols-1 md:grid-cols-3">

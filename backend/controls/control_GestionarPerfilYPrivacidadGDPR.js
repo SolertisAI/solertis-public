@@ -35,6 +35,8 @@ const logger = require("../lib/logger");
 // Seguridad CU21 / T9:
 //   - "email" NUNCA es editable aquí (solo vía flujo verificado de Supabase Auth).
 //   - "preferred_role" NO es editable por self-service (la navegabilidad vive en workspaceMode/localStorage).
+//   - "avatar_url" NO es editable por self-service (solo vía POST/DELETE /api/auth/me/avatar tras
+//     la cadena FileSizeGuard → MagicBytesGuard → ImageSanitizer).
 const ALLOWED_PROFILE_FIELDS = Object.freeze([
   "username",
   "headline",
@@ -43,10 +45,61 @@ const ALLOWED_PROFILE_FIELDS = Object.freeze([
   "website",
   "avatar_style",
   "avatar_seed",
-  "avatar_url",
   "pronouns",
   "skills",
 ]);
+
+const MAX_WEBSITE_URL_LENGTH = 2048;
+
+/**
+ * Valida y normaliza una URL de sitio web proporcionada por el usuario.
+ * - `null` o cadena en blanco se normaliza a `null` para permitir limpiar el campo.
+ * - Solo admite esquemas `http:` y `https:` sin credenciales embebidas (`user:pass@`)
+ *   y con longitud máxima de 2048 caracteres.
+ * - Retorna el valor recortado (`trimmed`) para preservar la representación legible del usuario.
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+function validateSafeWebsiteUrl(value) {
+  const buildError = () => {
+    const err = new Error("El campo website debe ser una URL válida con esquema http:// o https://");
+    err.statusCode = 400;
+    err.code = "INVALID_WEBSITE_URL";
+    return err;
+  };
+
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "string") {
+    throw buildError();
+  }
+
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  if (trimmed.length > MAX_WEBSITE_URL_LENGTH) {
+    throw buildError();
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    throw buildError();
+  }
+
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.username ||
+    parsed.password
+  ) {
+    throw buildError();
+  }
+
+  return trimmed;
+}
 
 class ControlGestionarPerfilYPrivacidadGDPR {
   /**
@@ -209,6 +262,10 @@ class ControlGestionarPerfilYPrivacidadGDPR {
       err.statusCode = 400;
       err.code = "NO_VALID_PROFILE_FIELDS";
       throw err;
+    }
+
+    if ("website" in filteredUpdates) {
+      filteredUpdates.website = validateSafeWebsiteUrl(filteredUpdates.website);
     }
 
     const updated = await this.userRepository.updateProfileSafe(userId, filteredUpdates);

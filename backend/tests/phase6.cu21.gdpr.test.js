@@ -192,6 +192,117 @@ describe("CU21 — updateProfile strips/rejects email y preferred_role", () => {
     expect(userRepoMock.updateProfileSafe).not.toHaveBeenCalled();
     expect(auditMock.logEvent).not.toHaveBeenCalled();
   });
+
+  it("ALLOWED_PROFILE_FIELDS no incluye avatar_url y descarta avatar_url malicioso en actualizarPerfilSeguro", async () => {
+    expect(ALLOWED_PROFILE_FIELDS).not.toContain("avatar_url");
+
+    const userRepoMock = {
+      updateProfileSafe: jest.fn().mockResolvedValue({ id: "user-1", bio: "Ok" }),
+      getActivityCounts: jest.fn().mockResolvedValue({ rags_created: 0, contributions_count: 0 }),
+    };
+    const auditMock = {
+      logEvent: jest.fn().mockResolvedValue({ ok: true }),
+    };
+    const ctrl = new ControlGestionarPerfilYPrivacidadGDPR({
+      userRepository: userRepoMock,
+      auditLogService: auditMock,
+    });
+
+    await ctrl.actualizarPerfilSeguro("user-1", {
+      bio: "Ok",
+      avatar_url: "javascript:alert(1)",
+    });
+
+    expect(userRepoMock.updateProfileSafe).toHaveBeenCalledTimes(1);
+    const [, passedUpdates] = userRepoMock.updateProfileSafe.mock.calls[0];
+    expect(passedUpdates).toEqual({ bio: "Ok" });
+    expect(passedUpdates.avatar_url).toBeUndefined();
+
+    userRepoMock.updateProfileSafe.mockClear();
+    await expect(
+      ctrl.actualizarPerfilSeguro("user-1", {
+        avatar_url: "javascript:alert(1)",
+      })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: "NO_VALID_PROFILE_FIELDS",
+    });
+    expect(userRepoMock.updateProfileSafe).not.toHaveBeenCalled();
+  });
+
+  it.each(["https://solertis.dev", "http://solertis.dev"])(
+    "permite website válido con esquema seguro: %s",
+    async (website) => {
+      const userRepoMock = {
+        updateProfileSafe: jest.fn().mockResolvedValue({ id: "user-1", website }),
+        getActivityCounts: jest.fn().mockResolvedValue({ rags_created: 0, contributions_count: 0 }),
+      };
+      const auditMock = {
+        logEvent: jest.fn().mockResolvedValue({ ok: true }),
+      };
+      const ctrl = new ControlGestionarPerfilYPrivacidadGDPR({
+        userRepository: userRepoMock,
+        auditLogService: auditMock,
+      });
+
+      await ctrl.actualizarPerfilSeguro("user-1", { website });
+
+      expect(userRepoMock.updateProfileSafe).toHaveBeenCalledWith("user-1", { website });
+    }
+  );
+
+  it.each([null, "   "])(
+    "normaliza website %j a null para permitir limpiar el campo",
+    async (website) => {
+      const userRepoMock = {
+        updateProfileSafe: jest.fn().mockResolvedValue({ id: "user-1", website: null }),
+        getActivityCounts: jest.fn().mockResolvedValue({ rags_created: 0, contributions_count: 0 }),
+      };
+      const auditMock = {
+        logEvent: jest.fn().mockResolvedValue({ ok: true }),
+      };
+      const ctrl = new ControlGestionarPerfilYPrivacidadGDPR({
+        userRepository: userRepoMock,
+        auditLogService: auditMock,
+      });
+
+      await ctrl.actualizarPerfilSeguro("user-1", { website });
+
+      expect(userRepoMock.updateProfileSafe).toHaveBeenCalledWith("user-1", { website: null });
+    }
+  );
+
+  it.each([
+    ["esquema javascript", "javascript:alert(1)"],
+    ["esquema data", "data:text/html,<script>alert(1)</script>"],
+    ["esquema ftp", "ftp://ejemplo.com"],
+    ["credenciales embebidas", "https://solertis.io@evil.com"],
+    ["longitud > 2048", `https://solertis.dev/${"a".repeat(2040)}`],
+  ])(
+    "rechaza website inseguro o inválido (%s) con 400 INVALID_WEBSITE_URL sin llamar a updateProfileSafe",
+    async (_label, website) => {
+      const userRepoMock = {
+        updateProfileSafe: jest.fn(),
+      };
+      const auditMock = {
+        logEvent: jest.fn(),
+      };
+      const ctrl = new ControlGestionarPerfilYPrivacidadGDPR({
+        userRepository: userRepoMock,
+        auditLogService: auditMock,
+      });
+
+      await expect(
+        ctrl.actualizarPerfilSeguro("user-1", { website })
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_WEBSITE_URL",
+      });
+
+      expect(userRepoMock.updateProfileSafe).not.toHaveBeenCalled();
+      expect(auditMock.logEvent).not.toHaveBeenCalled();
+    }
+  );
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

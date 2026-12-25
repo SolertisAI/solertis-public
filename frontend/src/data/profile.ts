@@ -107,7 +107,7 @@ export const PROFILE_VALIDATION = {
   headline: { min: 4, max: 80 },
   bio: { min: 0, max: 500 },
   email: { pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/ },
-  website: { pattern: /^https?:\/\/.+\..+/ },
+  website: { pattern: /^https?:\/\/\S+\.\S+$/i },
   skills: { max: 12 },
 } as const;
 
