@@ -587,7 +587,7 @@ class SystemHealthGovernor {
   }
 
   /**
-   * Evalúa señales de colas/dependencias (dead letters y AuraHeartbeatCron).
+   * Evalúa señales de colas/dependencias (dead letters).
    * @param {object} [snapshot]
    */
   evaluateAuxiliaryAlerts(snapshot = this.collector.getSnapshot()) {
@@ -604,40 +604,6 @@ class SystemHealthGovernor {
         timestamp: new Date(this.nowFn()).toISOString(),
       });
     }
-
-    const auraStatus = snapshot?.dependencies?.auraHeartbeat;
-    if (auraStatus && auraStatus.ok === false && !auraStatus.skipped) {
-      this.notifyObservers({
-        type: 'aura_heartbeat_failed',
-        incidentKey: 'aura_heartbeat_failed',
-        state: this._currentState.name,
-        reason: `Fallo en AuraHeartbeatCron: ${auraStatus.error || 'error desconocido'}`,
-        actionsTaken: ['Ninguna acción destructiva; reintento automático en el próximo ciclo'],
-        requiresHumanAction: true,
-        snapshot,
-        timestamp: new Date(this.nowFn()).toISOString(),
-      });
-    }
-  }
-
-  /**
-   * Notifica eventos de presupuesto diario de LLM subsidiado (80% / 100%).
-   */
-  reportLlmBudgetEvent(budgetResult) {
-    if (!budgetResult || !budgetResult.thresholdCrossed) return;
-    const isExhausted = budgetResult.thresholdCrossed === '100%' || !budgetResult.allowed;
-    this.notifyObservers({
-      type: isExhausted ? 'llm_budget_exhausted' : 'llm_budget_warning',
-      incidentKey: isExhausted ? `llm_budget_100:${budgetResult.date}` : `llm_budget_80:${budgetResult.date}`,
-      state: this._currentState.name,
-      reason: `Consumo diario de DEEPSEEK_API_KEY subsidiado alcanzó ${budgetResult.count}/${budgetResult.limit} (${Math.round(budgetResult.ratio * 100)}%)`,
-      actionsTaken: isExhausted
-        ? ['Bloqueo automático 429 SUBSIDIZED_LLM_DAILY_LIMIT activado para consultas sin BYOK; saldo protegido al 100%']
-        : ['Monitoreo preventivo activo; al 100% se activará exigencia BYOK automática'],
-      requiresHumanAction: false,
-      snapshot: this.collector.getSnapshot(),
-      timestamp: new Date(this.nowFn()).toISOString(),
-    });
   }
 
   /**

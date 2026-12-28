@@ -200,26 +200,18 @@ const updateModels = async (req, res, next) => {
     if (!userId) return;
     const { id } = req.params;
     const models = req.body;
-
-    const isEmbeddingEdgeAi = registry.isEdgeAiModel(
-      models.embeddingModel?.model,
-      models.embeddingModel?.provider
-    );
-
-    if (
-      !models.inferenceModel?.apiKey ||
-      !models.ingestionModel?.apiKey ||
-      (!isEmbeddingEdgeAi && !models.embeddingModel?.apiKey)
-    ) {
-      const error = new Error(
-        'Las API Keys de los modelos de Inferencia, Ingestión y Embeddings son obligatorias.'
-      );
+    if (!models || typeof models !== 'object' || Array.isArray(models)) {
+      const error = new Error('El payload de modelos es obligatorio.');
       error.statusCode = 400;
       return next(error);
     }
 
+    const isInferenceAgnostic =
+      String(models.inferenceModel?.provider || '').toLowerCase() === 'agnostic' ||
+      String(models.inferenceModel?.model || '').toLowerCase() === 'agnostic';
+
     const modelFields = [
-      { key: 'Inferencia', model: models.inferenceModel?.model },
+      { key: 'Inferencia', model: isInferenceAgnostic ? null : models.inferenceModel?.model },
       { key: 'Ingestión', model: models.ingestionModel?.model },
       { key: 'Embeddings', model: models.embeddingModel?.model },
     ];
@@ -333,11 +325,34 @@ const updateAdvancedConfig = async (req, res, next) => {
     const userId = requireUserId(req, next);
     if (!userId) return;
     const configUpdates = req.body;
-    if (!configUpdates || typeof configUpdates !== 'object') {
+    if (!configUpdates || typeof configUpdates !== 'object' || Array.isArray(configUpdates)) {
       const error = new Error('El payload de configuración debe ser un objeto.');
       error.statusCode = 400;
       return next(error);
     }
+
+    if (configUpdates.dailyChatLimitPerUser !== undefined) {
+      const rawLimit = configUpdates.dailyChatLimitPerUser;
+      const isBlankString = typeof rawLimit === 'string' && rawLimit.trim() === '';
+      const parsed = typeof rawLimit === 'number' ? rawLimit : Number(rawLimit);
+      if (
+        isBlankString ||
+        rawLimit === null ||
+        typeof rawLimit === 'boolean' ||
+        Array.isArray(rawLimit) ||
+        !Number.isInteger(parsed) ||
+        parsed < 0 ||
+        parsed > 100000
+      ) {
+        const error = new Error(
+          'El límite diario de consultas por usuario debe ser un número entero entre 0 (sin límite) y 100000.'
+        );
+        error.statusCode = 400;
+        return next(error);
+      }
+      configUpdates.dailyChatLimitPerUser = parsed;
+    }
+
     await control_CrearConfigurarNodoRAG.actualizarConfiguracionAvanzada(
       req.params.id,
       userId,

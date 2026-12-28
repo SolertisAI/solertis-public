@@ -36,37 +36,76 @@ const updateModels = async (ragId, userId, models) => {
 
     const advanced = currentConfig?.advanced || {};
 
-    // Merge inteligente: si el nuevo apiKey llega vacío, preservar la clave existente
+    // Merge inteligente: si el nuevo apiKey llega vacío y el proveedor no cambió, preservar la clave existente
+    const registry = require('../config/modelRegistry');
     if (models.inferenceModel) {
         const existing = modelCrypto.decryptModelApiKey(advanced.inferenceModel) || {};
+        const isAgnostic =
+            String(models.inferenceModel.provider || '').toLowerCase() === 'agnostic' ||
+            String(models.inferenceModel.model || '').toLowerCase() === 'agnostic';
+        const providerChanged =
+            Boolean(existing.provider) &&
+            Boolean(models.inferenceModel.provider) &&
+            String(existing.provider).toLowerCase() !== String(models.inferenceModel.provider).toLowerCase();
         const merged = {
             ...existing,
             ...models.inferenceModel,
-            apiKey: models.inferenceModel.apiKey || existing.apiKey || '',
+            model: isAgnostic ? 'Agnostic' : models.inferenceModel.model,
+            apiKey: isAgnostic
+                ? ''
+                : (models.inferenceModel.apiKey || (!providerChanged ? existing.apiKey : '') || ''),
         };
-        // Agnostic: limpiar API Key explícitamente para no guardar datos innecesarios
-        if (models.inferenceModel.provider === 'agnostic' || models.inferenceModel.model === 'Agnostic') {
-            merged.apiKey = '';
+        if (isAgnostic) {
+            delete merged.api_key_enc;
+            delete merged.apiKey;
+        } else if (!merged.apiKey) {
+            const err = new Error('La API Key del modelo de Inferencia es obligatoria.');
+            err.statusCode = 400;
+            throw err;
         }
-        advanced.inferenceModel = modelCrypto.encryptModelApiKey(merged);
+        advanced.inferenceModel = isAgnostic ? merged : modelCrypto.encryptModelApiKey(merged);
     }
     if (models.ingestionModel) {
         const existing = modelCrypto.decryptModelApiKey(advanced.ingestionModel) || {};
+        const providerChanged =
+            Boolean(existing.provider) &&
+            Boolean(models.ingestionModel.provider) &&
+            String(existing.provider).toLowerCase() !== String(models.ingestionModel.provider).toLowerCase();
         const merged = {
             ...existing,
             ...models.ingestionModel,
-            apiKey: models.ingestionModel.apiKey || existing.apiKey || '',
+            apiKey: models.ingestionModel.apiKey || (!providerChanged ? existing.apiKey : '') || '',
         };
+        if (!merged.apiKey) {
+            const err = new Error('La API Key del modelo de Ingestión es obligatoria.');
+            err.statusCode = 400;
+            throw err;
+        }
         advanced.ingestionModel = modelCrypto.encryptModelApiKey(merged);
     }
     if (models.embeddingModel) {
         const existing = modelCrypto.decryptModelApiKey(advanced.embeddingModel) || {};
+        const isEdgeAi = registry.isEdgeAiModel(models.embeddingModel.model, models.embeddingModel.provider);
+        const providerChanged =
+            Boolean(existing.provider) &&
+            Boolean(models.embeddingModel.provider) &&
+            String(existing.provider).toLowerCase() !== String(models.embeddingModel.provider).toLowerCase();
         const merged = {
             ...existing,
             ...models.embeddingModel,
-            apiKey: models.embeddingModel.apiKey || existing.apiKey || '',
+            apiKey: isEdgeAi
+                ? ''
+                : (models.embeddingModel.apiKey || (!providerChanged ? existing.apiKey : '') || ''),
         };
-        advanced.embeddingModel = modelCrypto.encryptModelApiKey(merged);
+        if (isEdgeAi) {
+            delete merged.api_key_enc;
+            delete merged.apiKey;
+        } else if (!merged.apiKey) {
+            const err = new Error('La API Key del modelo de Embeddings es obligatoria.');
+            err.statusCode = 400;
+            throw err;
+        }
+        advanced.embeddingModel = isEdgeAi ? merged : modelCrypto.encryptModelApiKey(merged);
     }
     if (models.judgeModel) {
         const existing = advanced.judgeModel || {};
@@ -80,8 +119,11 @@ const updateModels = async (ragId, userId, models) => {
         delete advanced.judgeModel.apiKey; // No guardar en texto plano
     }
 
+    const normalizedInferenceModel = models.inferenceModel
+        ? advanced.inferenceModel?.model || models.inferenceModel.model
+        : null;
     const configPayload = { advanced, updated_at: new Date().toISOString() };
-    if (models.inferenceModel?.model) configPayload.inference_model = models.inferenceModel.model;
+    if (normalizedInferenceModel) configPayload.inference_model = normalizedInferenceModel;
     if (models.embeddingModel?.model) {
         configPayload.embedding_model = models.embeddingModel.model;
         configPayload.embedding_model_version = models.embeddingModel.version || models.embeddingModel.model;
@@ -101,7 +143,7 @@ const updateModels = async (ragId, userId, models) => {
 
     // Mantener coherencia en rag_nodes
     const ragUpdatePayload = {};
-    if (models.inferenceModel?.model) ragUpdatePayload.inference_model = models.inferenceModel.model;
+    if (normalizedInferenceModel) ragUpdatePayload.inference_model = normalizedInferenceModel;
     if (models.embeddingModel?.model) ragUpdatePayload.embedding_model = models.embeddingModel.model;
     if (models.embeddingModel?.dimensions) ragUpdatePayload.dimensions = models.embeddingModel.dimensions;
 
@@ -220,6 +262,30 @@ const updateLicense = async (ragId, userId, license) => {
 const updateAdvancedConfig = async (ragId, userId, configUpdates) => {
     await verifyOwnership(ragId, userId);
 
+    const safeUpdates = { ...(configUpdates || {}) };
+    // Seguridad: impedir mutación de tier de almacenamiento vía advanced-config
+    delete safeUpdates.storageTier;
+
+    if (safeUpdates.dailyChatLimitPerUser !== undefined) {
+        const raw = safeUpdates.dailyChatLimitPerUser;
+        const isBlankString = typeof raw === 'string' && raw.trim() === '';
+        const parsed = typeof raw === 'number' ? raw : Number(raw);
+        if (
+            raw === null ||
+            typeof raw === 'boolean' ||
+            Array.isArray(raw) ||
+            isBlankString ||
+            !Number.isInteger(parsed) ||
+            parsed < 0 ||
+            parsed > 100000
+        ) {
+            const err = new Error('El límite diario de consultas por usuario debe ser un número entero entre 0 y 100000.');
+            err.statusCode = 400;
+            throw err;
+        }
+        safeUpdates.dailyChatLimitPerUser = parsed;
+    }
+
     const { data: currentConfig, error: configFetchError } = await supabase
         .from('rag_configs')
         .select('advanced')
@@ -230,7 +296,7 @@ const updateAdvancedConfig = async (ragId, userId, configUpdates) => {
 
     const advanced = {
         ...(currentConfig?.advanced || {}),
-        ...configUpdates
+        ...safeUpdates
     };
 
     const { error } = await supabase

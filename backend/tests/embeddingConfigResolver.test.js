@@ -8,7 +8,7 @@
  *  - RAGInfrastructureFactory.resolveInfrastructureMetadata() (fix bug 1-arg getModelConfig)
  *  - EmbeddingConfigResolver.resolveEmbeddingSpec()
  *  - validationService acepta Xenova/multilingual-e5-small sin API key
- *  - McpRagCommands (search_context y run_cypher) sobre aura_personal + edge-ai
+ *  - McpRagCommands (search_context y run_cypher) sobre byodb / render_community + edge-ai
  */
 
 const registry = require('../config/modelRegistry');
@@ -78,19 +78,19 @@ describe('ModelRegistry Aliases & EmbeddingConfigResolver (Fase 2)', () => {
     expect(embKeyErr).toBeUndefined();
   });
 
-  test('CU12: SearchContextCommand y RunCypherCommand resuelven aura_personal + edge-ai vía RagExecutionContext.load', async () => {
+  test('CU12: SearchContextCommand y RunCypherCommand resuelven byodb + edge-ai vía RagExecutionContext.load', async () => {
     const rag = {
       id: 'inteligencia-militar',
       slug: 'inteligencia-militar',
       db_engine: 'Neo4j',
-      storage_tier: 'aura_personal',
+      storage_tier: 'byodb',
       top_k: 6,
     };
     const config = {
       rag_id: 'inteligencia-militar',
       embedding_model: 'Xenova/multilingual-e5-small',
-      neo4j_uri: null,
-      neo4j_password_enc: null,
+      neo4j_uri: 'neo4j+s://aura.databases.neo4j.io',
+      neo4j_password_enc: 'enc-pass',
       advanced: {
         cypherRetrievalEnabled: true,
         embeddingModel: { provider: 'edge-ai', model: 'Xenova/multilingual-e5-small', api_key_enc: null },
@@ -98,9 +98,9 @@ describe('ModelRegistry Aliases & EmbeddingConfigResolver (Fase 2)', () => {
     };
     const buildCredentialsMock = jest.fn().mockReturnValue({
       uri: 'neo4j+s://aura.databases.neo4j.io',
-      user: 'aura',
+      user: 'neo4j',
       password: 'secret',
-      targetDb: 'aura_personal',
+      targetDb: 'byodb',
     });
     const llmHelperMock = { getEmbedding: jest.fn().mockResolvedValue(Array(384).fill(0.01)) };
     const storeMock = {
@@ -147,13 +147,13 @@ describe('ModelRegistry Aliases & EmbeddingConfigResolver (Fase 2)', () => {
     const cypherGenMock = {
       retrieveCypherContext: jest.fn().mockResolvedValue({ contexts: [], nodeIds: [] }),
     };
-    const buildCredsMock = jest.fn().mockReturnValue({ uri: 'neo4j+s://aura', targetDb: 'aura_personal' });
+    const buildCredsMock = jest.fn().mockReturnValue({ uri: 'neo4j+s://aura', targetDb: 'byodb' });
 
     const strat = new CypherRetrievalStrategy(fallbackMock, {
       buildCredentials: buildCredsMock,
       cypherGenerator: cypherGenMock,
     });
-    const rag = { id: 'inteligencia-militar', db_engine: 'Neo4j', storage_tier: 'aura_personal', top_k: 6 };
+    const rag = { id: 'inteligencia-militar', db_engine: 'Neo4j', storage_tier: 'byodb', top_k: 6 };
     const config = { rag_id: 'inteligencia-militar', embedding_model: 'Xenova/multilingual-e5-small', advanced: {} };
 
     const res = await strat.retrieve(rag, config, '¿Fecha de AR 15-6?', { provider: 'deepseek', model: 'deepseek-chat', apiKey: 'k' }, { forceRealRetrieval: true });

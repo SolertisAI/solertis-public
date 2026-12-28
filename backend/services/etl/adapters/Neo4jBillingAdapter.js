@@ -32,7 +32,7 @@ class Neo4jBillingAdapter {
       options.instanceId ||
       process.env.NEO4J_AURA_INSTANCE_ID ||
       process.env.AURA_INSTANCEID ||
-      deriveAuraInstanceId(process.env.AURA_PERSONAL_NEO4J_URI || process.env.NEO4J_URI);
+      deriveAuraInstanceId(process.env.NEO4J_URI);
     this.baseUrl = 'https://api.neo4j.io/v1';
   }
 

@@ -22,16 +22,7 @@ services:
         sync: false
       - key: REDIS_URL
         sync: false
-      # Capa 1: AuraDB Free Personal (RAGs oficiales de lanzamiento)
-      - key: AURA_PERSONAL_NEO4J_URI
-        sync: false
-      - key: AURA_PERSONAL_NEO4J_USER
-        sync: false
-      - key: AURA_PERSONAL_NEO4J_PASSWORD
-        sync: false
-      - key: AURA_PERSONAL_NEO4J_DATABASE
-        sync: false
-      # Capa 2: Neo4j Community Auto-hospedado en Render Private Network (render_community)
+      # Capa Comunitaria Gratuita Multi-Tenant: Neo4j Community Auto-hospedado en red privada (render_community)
       - key: COMMUNITY_NEO4J_URI
         value: "bolt://solertis-neo4j-community:7687"
       - key: COMMUNITY_NEO4J_USER
@@ -59,8 +50,6 @@ services:
       # Monitoreo Autónomo ($0) y Alertas — SystemHealthGovernor
       - key: CONTAINER_MEMORY_LIMIT_MB
         value: "512"
-      - key: DAILY_SUBSIDIZED_LLM_MAX_CALLS
-        value: "1000"
       - key: MALLOC_ARENA_MAX
         value: "2"
       - key: EDGE_AI_E5_PREFIXES_ENABLED

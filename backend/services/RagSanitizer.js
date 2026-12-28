@@ -63,6 +63,9 @@ const projectAdvancedPublicWhitelist = (advanced) => {
     if (advanced.pricePerCall !== undefined) whitelisted.pricePerCall = advanced.pricePerCall;
     if (advanced.license !== undefined) whitelisted.license = advanced.license;
     if (advanced.isAgnostic !== undefined) whitelisted.isAgnostic = advanced.isAgnostic;
+    if (advanced.dailyChatLimitPerUser !== undefined) {
+        whitelisted.dailyChatLimitPerUser = advanced.dailyChatLimitPerUser;
+    }
     if (advanced.ingestionModel && typeof advanced.ingestionModel === 'object') {
         whitelisted.ingestionModel = {
             provider: advanced.ingestionModel.provider,
@@ -135,7 +138,8 @@ const sanitizeRagNode = (rag, { isOwner = false } = {}) => {
     ];
     for (const { field, label } of modelRefs) {
         const modelId = stripped[field] || stripped.config?.[field];
-        if (modelId && !registry.findProviderByModel(modelId)) {
+        const isAgnosticModel = field === 'inference_model' && String(modelId || '').toLowerCase() === 'agnostic';
+        if (modelId && !isAgnosticModel && !registry.findProviderByModel(modelId)) {
             stripped[`_${field}Warning`] = `Modelo de ${label} "${modelId}" no reconocido. Se usará el default del provider.`;
             if (stripped[field]) stripped[field] = null;
             if (stripped.config?.[field]) stripped.config[field] = null;

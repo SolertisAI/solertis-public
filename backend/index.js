@@ -84,7 +84,6 @@ const AnalyticsAggregator = require("./cron/analyticsAggregator");
 const ObservationCleaner = require("./cron/observationCleaner");
 const PendingQueuePurger = require("./cron/pendingQueuePurger");
 const ContinuousLearningCron = require("./cron/continuousLearningCron");
-const { auraHeartbeatCron } = require("./cron/auraHeartbeatCron");
 const { ragSyncOutboxWorker } = require("./workers/RagSyncOutboxWorker");
 const { financialOutboxWorker } = require("./workers/FinancialOutboxWorker");
 const { keyVaultService } = require("./services/security/KeyVaultService");
@@ -387,7 +386,6 @@ const startServer = async () => {
     if (process.env.NODE_ENV !== "test") {
       ragSyncOutboxWorker.start();
       financialOutboxWorker.start();
-      auraHeartbeatCron.start();
       systemHealthGovernor.start();
 
       // Fase 2: recolector de fuentes 'uploading' huérfanas (cada 10 min).
@@ -412,7 +410,6 @@ const startServer = async () => {
         systemHealthGovernor.stop();
         ragSyncOutboxWorker.stop();
         financialOutboxWorker.stop();
-        auraHeartbeatCron.stop();
         JobQueueService.stop();
         CampaignReconciliationService.stop();
         EscrowReconciliationService.stop();

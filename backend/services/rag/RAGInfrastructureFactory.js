@@ -35,8 +35,8 @@ class Neo4jVectorConnector {
    */
   prepareConnectionConfig(rawConfig, cryptoSvc = defaultCrypto) {
     const storageTier = String(rawConfig.storageTier || rawConfig.storage_tier || 'byodb').trim().toLowerCase();
-    if (storageTier === 'render_community' || storageTier === 'aura_personal') {
-      // Seguridad: las capas gestionadas por Solertis resuelven credenciales en servidor (Neo4jTenantRouter)
+    if (storageTier === 'render_community') {
+      // Seguridad: la capa comunitaria gestionada resuelve credenciales en servidor (Neo4jTenantRouter)
       return {
         neo4j_uri: null,
         neo4j_user: null,

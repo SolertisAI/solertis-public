@@ -130,7 +130,7 @@ describe('Protección estricta BYOK — Cero fugas de API Keys del servidor', ()
     jest.dontMock('../services/llm/shared');
   });
 
-  test('ReActInferenceTemplate y Neo4jTenantRouter ignoran config.advanced.storageTier="aura_personal" inyectado por un usuario', () => {
+  test('ReActInferenceTemplate y Neo4jTenantRouter jamás leen DEEPSEEK_API_KEY de process.env y solo admiten render_community o byodb', () => {
     process.env.NODE_ENV = 'production';
 
     const tpl = new ReActInferenceTemplate();
@@ -142,20 +142,26 @@ describe('Protección estricta BYOK — Cero fugas de API Keys del servidor', ()
       },
     };
 
-    // Sin rag.storage_tier === 'aura_personal', debe exigir BYOK aunque config.advanced diga 'aura_personal'
+    // Ningún tier (render_community, byodb ni valores legacy) puede leer DEEPSEEK_API_KEY del entorno
     expect(() =>
       tpl.resolveModelCredentials(maliciousConfig, {}, { storage_tier: 'render_community' })
+    ).toThrow(/BYOK/);
+    expect(() =>
+      tpl.resolveModelCredentials(maliciousConfig, {}, { storage_tier: 'byodb' })
+    ).toThrow(/BYOK/);
+    expect(() =>
+      tpl.resolveModelCredentials(maliciousConfig, {}, { storage_tier: 'aura_personal' })
     ).toThrow(/BYOK/);
     expect(() =>
       tpl.resolveModelCredentials(maliciousConfig, {}, null)
     ).toThrow(/BYOK/);
 
-    // Neo4jTenantRouter tampoco debe escalar a aura_personal desde config.advanced
+    // Neo4jTenantRouter normaliza cualquier tier desconocido a byodb y exige credenciales cifradas propias
     const router = new Neo4jTenantRouter({
       crypto: { decrypt: (v) => v },
     });
     expect(() =>
-      router.resolveCredentials('Neo4j', maliciousConfig, null)
+      router.resolveCredentials('Neo4j', maliciousConfig, { storage_tier: 'aura_personal' })
     ).toThrow(/Credenciales BYODB de Neo4j ausentes/);
   });
 });

@@ -11,9 +11,8 @@
  *     tasas `5xx`/`429` en ventana móvil de 60s.
  *   - Cada 60 segundos para colas DB y dependencias: conteos `pending` y `dead_letter`
  *     en `job_queue`, `rag_sync_outbox` y `financial_events_outbox` (siempre
- *     `.select('id', { count: 'exact', head: true })`, nunca `SELECT *`), estado de
- *     Redis (`redisCache`), último `auraHeartbeatCron.lastStatus` y consumo diario
- *     subsidiado de `DEEPSEEK_API_KEY`.
+ *     `.select('id', { count: 'exact', head: true })`, nunca `SELECT *`) y estado de
+ *     Redis (`redisCache`).
  */
 
 const { monitorEventLoopDelay } = require('node:perf_hooks');
@@ -24,8 +23,6 @@ const defaultLogger = require('../../lib/logger');
 const DEFAULT_MEMORY_SAMPLE_MS = 15 * 1000;
 const DEFAULT_QUEUE_SAMPLE_MS = 60 * 1000;
 const DEFAULT_CONTAINER_MEMORY_LIMIT_MB = Number(process.env.CONTAINER_MEMORY_LIMIT_MB) || 512;
-const DEFAULT_DAILY_SUBSIDIZED_LLM_MAX_CALLS = Number(process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS) || 1000;
-const DAILY_BUDGET_TTL_SECONDS = 26 * 3600; // 26h para cubrir desfases de zona horaria
 const ROLLING_WINDOW_MS = 60 * 1000;
 
 class SystemMetricsCollector {
@@ -36,17 +33,10 @@ class SystemMetricsCollector {
     this.supabase = deps.supabase || defaultSupabase;
     this.redisCache = deps.redisCache || defaultRedis;
     this.logger = deps.logger || defaultLogger;
-    this.auraHeartbeatCron = deps.auraHeartbeatCron || null;
     this.memoryLimitMb = Number(deps.memoryLimitMb || process.env.CONTAINER_MEMORY_LIMIT_MB || DEFAULT_CONTAINER_MEMORY_LIMIT_MB);
-    this.dailySubsidizedLlmLimit = Number(
-      deps.dailySubsidizedLlmLimit ?? process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS ?? DEFAULT_DAILY_SUBSIDIZED_LLM_MAX_CALLS
-    );
     this.memorySampleIntervalMs = deps.memorySampleIntervalMs || DEFAULT_MEMORY_SAMPLE_MS;
     this.queueSampleIntervalMs = deps.queueSampleIntervalMs || DEFAULT_QUEUE_SAMPLE_MS;
     this.nowFn = deps.nowFn || (() => Date.now());
-    // Caché en memoria de `getSubsidizedLlmUsage()` (5-10 min) para reducir GETs a Redis.
-    this.llmUsageCacheTtlMs = deps.llmUsageCacheTtlMs || 5 * 60 * 1000;
-    this._llmUsageCache = null;
 
     // Event loop delay histogram (nativo Node.js)
     this._eldHistogram = null;
@@ -90,24 +80,8 @@ class SystemMetricsCollector {
       },
       dependencies: {
         redis: { connected: false, mode: 'memory_fallback', status: 'memory_fallback' },
-        auraHeartbeat: null,
-      },
-      llmBudget: {
-        date: this._todayKeyDate(),
-        count: 0,
-        limit: this.dailySubsidizedLlmLimit,
-        ratio: 0,
-        remaining: this.dailySubsidizedLlmLimit,
       },
     };
-  }
-
-  _todayKeyDate() {
-    return new Date(this.nowFn()).toISOString().slice(0, 10);
-  }
-
-  getDailyLlmBudgetKey(dateStr = this._todayKeyDate()) {
-    return `guard:llm:daily_subsidized_calls:${dateStr}`;
   }
 
   _pruneRollingArrays(now = this.nowFn()) {
@@ -216,22 +190,7 @@ class SystemMetricsCollector {
     };
     this._snapshot.dependencies.redis = this._getRedisStatus();
 
-    const auraCron = this._resolveAuraHeartbeatCron();
-    if (auraCron) {
-      this._snapshot.dependencies.auraHeartbeat = auraCron.lastStatus || null;
-    }
-
     return this.getSnapshot();
-  }
-
-  _resolveAuraHeartbeatCron() {
-    if (this.auraHeartbeatCron) return this.auraHeartbeatCron;
-    try {
-      const { auraHeartbeatCron } = require('../../cron/auraHeartbeatCron');
-      return auraHeartbeatCron;
-    } catch (_) {
-      return null;
-    }
   }
 
   _getRedisStatus() {
@@ -341,13 +300,10 @@ class SystemMetricsCollector {
   }
 
   /**
-   * Muestreo de colas DB, dependencias y presupuesto LLM (cada 60s).
+   * Muestreo de colas DB y dependencias (cada 60s).
    */
   async sampleQueueAndDependencyMetrics() {
-    const [queues, llmBudget] = await Promise.all([
-      this._getQueueHealthCounts(),
-      this.getSubsidizedLlmUsage(),
-    ]);
+    const queues = await this._getQueueHealthCounts();
 
     const totalDeadLetters = queues.ragSyncOutbox.deadLetter + queues.financialOutbox.deadLetter;
 
@@ -360,113 +316,7 @@ class SystemMetricsCollector {
     };
     this._snapshot.dependencies.redis = this._getRedisStatus();
 
-    const auraCron = this._resolveAuraHeartbeatCron();
-    if (auraCron) {
-      this._snapshot.dependencies.auraHeartbeat = auraCron.lastStatus || null;
-    }
-    this._snapshot.llmBudget = llmBudget;
-
     return this.getSnapshot();
-  }
-
-  /**
-   * Consulta el uso diario actual de llamadas LLM subsidiadas (`DEEPSEEK_API_KEY`).
-   */
-  async getSubsidizedLlmUsage() {
-    const date = this._todayKeyDate();
-    const now = this.nowFn();
-
-    // Caché en memoria (5-10 min) para no consultar Redis 1.440 veces/día en reposo.
-    if (
-      this._llmUsageCache &&
-      this._llmUsageCache.date === date &&
-      now - this._llmUsageCache.fetchedAtMs < this.llmUsageCacheTtlMs
-    ) {
-      return { ...this._llmUsageCache.value };
-    }
-
-    const key = this.getDailyLlmBudgetKey(date);
-    const limit = Math.max(1, Number(process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS || this.dailySubsidizedLlmLimit) || 1000);
-
-    let count = 0;
-    try {
-      const raw = await this.redisCache.get(key);
-      count = Number(raw) || 0;
-    } catch (_) {
-      count = 0;
-    }
-
-    const ratio = Math.round((count / limit) * 1000) / 1000;
-    const value = {
-      date,
-      key,
-      count,
-      limit,
-      ratio,
-      remaining: Math.max(0, limit - count),
-    };
-    this._llmUsageCache = { date, fetchedAtMs: now, value };
-    return { ...value };
-  }
-
-  /**
-   * Incrementa atómicamente el contador diario de llamadas subsidiadas en Redis (TTL 26h).
-   * Retorna si la llamada está permitida y si cruzó el umbral de alerta (80% o 100%).
-   */
-  async consumeSubsidizedLlmCall() {
-    const date = this._todayKeyDate();
-    const key = this.getDailyLlmBudgetKey(date);
-    const limit = Math.max(1, Number(process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS || this.dailySubsidizedLlmLimit) || 1000);
-
-    let count = 0;
-    try {
-      count = await this.redisCache.incrementWindow(key, DAILY_BUDGET_TTL_SECONDS);
-    } catch (err) {
-      this.logger.warn({ err: err.message }, '[SystemMetricsCollector] Falló incremento de presupuesto LLM; fail-open');
-      return {
-        allowed: true,
-        date,
-        key,
-        count: 0,
-        limit,
-        ratio: 0,
-        remaining: limit,
-        thresholdCrossed: null,
-      };
-    }
-
-    const ratio = Math.round((count / limit) * 1000) / 1000;
-    const allowed = count <= limit;
-    const warnAt = Math.ceil(limit * 0.8);
-    let thresholdCrossed = null;
-    if (count >= limit) {
-      thresholdCrossed = '100%';
-    } else if (count === warnAt) {
-      thresholdCrossed = '80%';
-    }
-
-    const budgetValue = {
-      date,
-      key,
-      count,
-      limit,
-      ratio,
-      remaining: Math.max(0, limit - count),
-    };
-    this._snapshot.llmBudget = budgetValue;
-    // Mantener coherente la caché de `getSubsidizedLlmUsage()` (el enforcement real sigue en Redis).
-    this._llmUsageCache = { date, fetchedAtMs: this.nowFn(), value: budgetValue };
-
-    return {
-      allowed,
-      date,
-      key,
-      count,
-      limit,
-      ratio,
-      remaining: Math.max(0, limit - count),
-      thresholdCrossed,
-    };
   }
 
   /**
@@ -487,11 +337,7 @@ class SystemMetricsCollector {
       },
       dependencies: {
         redis: { ...this._snapshot.dependencies.redis },
-        auraHeartbeat: this._snapshot.dependencies.auraHeartbeat
-          ? { ...this._snapshot.dependencies.auraHeartbeat }
-          : null,
       },
-      llmBudget: { ...this._snapshot.llmBudget },
     };
   }
 
@@ -568,6 +414,4 @@ module.exports = {
   SystemMetricsCollector,
   systemMetricsCollector,
   DEFAULT_CONTAINER_MEMORY_LIMIT_MB,
-  DEFAULT_DAILY_SUBSIDIZED_LLM_MAX_CALLS,
-  DAILY_BUDGET_TTL_SECONDS,
 };

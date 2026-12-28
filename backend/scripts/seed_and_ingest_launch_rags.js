@@ -8,11 +8,11 @@
  *   1. Procesa `process.env.LAUNCH_RAGS_DIR` aplicando las estrategias
  *      `IDocumentFormatStrategy` + `IMassiveCurationStrategy` + `IConceptExtractionStrategy`
  *      y genera embeddings Edge AI reales de 384 dimensiones (`Xenova/multilingual-e5-small`, ONNX q8).
- *   2. Crea los 4 RAGs bajo `<CREATOR_USERNAME>` (`storage_tier = 'aura_personal'`, `license = 'MIT'`,
+ *   2. Crea los 4 RAGs bajo `<CREATOR_USERNAME>` (`storage_tier = 'byodb'`, `license = 'MIT'`,
  *      `pricing_model = 'free'`, descripciones/tags y benchmarks exclusivos de corpus 2025/2026).
  *   3. Sincroniza el grafo semántico (`:Fuente` -> `:Dato:Dato_384` -> `:Concepto:Concepto_384`)
- *      hacia Neo4j `aura_personal` (y guarda bundle local reanudable `--sync-only` si Aura Free
- *      se encuentra temporalmente pausada).
+ *      hacia la instancia Neo4j BYODB indicada por `LAUNCH_NEO4J_*` (y guarda bundle local
+ *      reanudable `--sync-only` si la instancia se encuentra temporalmente pausada).
  *
  * Uso:
  *   node backend/scripts/seed_and_ingest_launch_rags.js
@@ -506,7 +506,7 @@ async function buildBundleForRag(spec) {
     const ingConfig = {
       provider: 'deepseek',
       model: 'deepseek-chat',
-      apiKey: process.env.DEEPSEEK_API_KEY || '',
+      apiKey: process.env.LAUNCH_DEEPSEEK_API_KEY || '',
     };
     let llmBudget = 4; // Enriquecer conceptos ancla de documentos PDF sin disparar miles de llamadas
 
@@ -594,11 +594,15 @@ async function buildBundleForRag(spec) {
 
 async function persistRagInSupabase(bundle) {
   const { spec, totalRawBytes, totalGraphNodes, sourcesMeta } = bundle;
-  const deepseekKey = process.env.DEEPSEEK_API_KEY || '';
+  const deepseekKey = process.env.LAUNCH_DEEPSEEK_API_KEY || '';
+  const neo4jUri = process.env.LAUNCH_NEO4J_URI || '';
+  const neo4jUser = process.env.LAUNCH_NEO4J_USER || 'neo4j';
+  const neo4jPassword = process.env.LAUNCH_NEO4J_PASSWORD || '';
+  const neo4jDatabase = process.env.LAUNCH_NEO4J_DATABASE || 'neo4j';
   const benchmarkJson = BenchmarkMapper.toDomain(spec.benchmarks).toJSON();
 
   const advanced = {
-    storageTier: 'aura_personal',
+    storageTier: 'byodb',
     curationMode: 'smart_massive',
     pricingModel: 'free',
     pricePerCall: 0,
@@ -650,7 +654,7 @@ async function persistRagInSupabase(bundle) {
     status: 'online',
     visibility: 'public',
     db_engine: 'Neo4j',
-    storage_tier: 'aura_personal',
+    storage_tier: 'byodb',
     license: 'MIT',
     pricing_model: 'free',
     price_per_call: 0,
@@ -669,10 +673,10 @@ async function persistRagInSupabase(bundle) {
     embedding_model: EMBEDDING_MODEL,
     embedding_dimension: EMBEDDING_DIM,
     embedding_model_version: EMBEDDING_MODEL,
-    neo4j_uri: null, // Resuelto en servidor vía Neo4jTenantRouter ('aura_personal')
-    neo4j_user: null,
-    neo4j_password_enc: null,
-    neo4j_database: null,
+    neo4j_uri: neo4jUri || null,
+    neo4j_user: neo4jUri ? neo4jUser : null,
+    neo4j_password_enc: neo4jPassword ? CryptoService.encrypt(neo4jPassword) : null,
+    neo4j_database: neo4jUri ? neo4jDatabase : null,
     benchmarks: benchmarkJson,
     advanced,
     privacy_mode: 'NONE',
@@ -709,15 +713,18 @@ async function persistRagInSupabase(bundle) {
 }
 
 async function trySyncBundlesToAura(bundles) {
-  let creds;
-  try {
-    creds = neo4jTenantRouter.getAuraPersonalCredentials();
-  } catch (err) {
-    console.warn(`\n[AuraDB Sync] Credenciales aura_personal no disponibles: ${err.message}`);
+  const uri = process.env.LAUNCH_NEO4J_URI || '';
+  const user = process.env.LAUNCH_NEO4J_USER || 'neo4j';
+  const password = process.env.LAUNCH_NEO4J_PASSWORD || '';
+  const database = process.env.LAUNCH_NEO4J_DATABASE || 'neo4j';
+
+  if (!uri || !password) {
+    console.warn('\n[AuraDB Sync] Credenciales LAUNCH_NEO4J_URI / LAUNCH_NEO4J_PASSWORD no definidas.');
     return false;
   }
+  const creds = { uri, user, password, database, targetDb: 'byodb' };
 
-  console.log(`\n[AuraDB Sync] Probando conexión con aura_personal (${creds.uri})...`);
+  console.log(`\n[AuraDB Sync] Probando conexión con Neo4j BYODB (${creds.uri})...`);
   try {
     await Neo4jHelper.verifyConnection(creds, 1, 1000);
   } catch (connErr) {
@@ -733,8 +740,6 @@ async function trySyncBundlesToAura(bundles) {
 
   // Asegurar índices multi-tenant (rag_id) + limpiar cualquier dato previo de prueba
   await mandatoryRagScopeWrapper.ensureTenantIndexes(creds);
-  const { auraHeartbeatCron } = require('../cron/auraHeartbeatCron');
-  await auraHeartbeatCron.ping();
 
   for (const bundle of bundles) {
     const ragId = bundle.spec.id;

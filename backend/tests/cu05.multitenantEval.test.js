@@ -3,7 +3,7 @@
 /**
  * @file cu05.multitenantEval.test.js
  * @description Pruebas de regresión para CU05 y resolución multi-tenant de credenciales
- * (aura_personal / render_community / byodb) en:
+ * (render_community / byodb) en:
  *  - P1/P2/P4: RagasEvaluationService (prepareEvaluation, evaluateNode, getPreviousMetrics)
  *  - P3: GraphPruningService._resolveStoreCreds
  *  - P8: RagCrudService.getRagNeo4jConfig (contrato de retorno estricto)
@@ -51,17 +51,17 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        process.env.AURA_PERSONAL_NEO4J_URI = 'neo4j+s://aura-test.databases.neo4j.io';
-        process.env.AURA_PERSONAL_NEO4J_USER = 'aura-user';
-        process.env.AURA_PERSONAL_NEO4J_PASSWORD = 'aura-secret-password';
-        process.env.AURA_PERSONAL_NEO4J_DATABASE = 'aura-test';
+        process.env.COMMUNITY_NEO4J_URI = 'bolt://community-test:7687';
+        process.env.COMMUNITY_NEO4J_USER = 'comm-user';
+        process.env.COMMUNITY_NEO4J_PASSWORD = 'comm-secret-password';
+        process.env.COMMUNITY_NEO4J_DATABASE = 'neo4j';
     });
 
     afterAll(() => {
         process.env = origEnv;
     });
 
-    test('P1: prepareEvaluation resuelve credenciales aura_personal cuando neo4j_password_enc es null', async () => {
+    test('P1: prepareEvaluation resuelve credenciales render_community cuando neo4j_password_enc es null', async () => {
         supabase.from.mockImplementation((table) => {
             if (table === 'rag_nodes') {
                 return makeChain({
@@ -69,7 +69,7 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
                         creator_id: 'user-1',
                         top_k: 6,
                         db_engine: 'Neo4j',
-                        storage_tier: 'aura_personal',
+                        storage_tier: 'render_community',
                     },
                     error: null,
                 });
@@ -114,11 +114,11 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
         const { jobs } = await RagasEvaluationService.prepareEvaluation('inteligencia-militar', null);
         expect(jobs).toHaveLength(1);
         expect(jobs[0].neo4jConfig).toMatchObject({
-            uri: 'neo4j+s://aura-test.databases.neo4j.io',
-            user: 'aura-user',
-            password: 'aura-secret-password',
-            database: 'aura-test',
-            targetDb: 'aura_personal',
+            uri: 'bolt://community-test:7687',
+            user: 'comm-user',
+            password: 'comm-secret-password',
+            database: 'neo4j',
+            targetDb: 'render_community',
         });
         // R4 Zero-Secrets: job.opts NO debe transportar API keys desencriptadas en job_queue
         expect(jobs[0].opts.evaluationModelId).toBe('model-1');
@@ -127,11 +127,11 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
         expect(jobs[0].opts).not.toHaveProperty('embeddingKey');
     });
 
-    test('P3: GraphPruningService._resolveStoreCreds resuelve credenciales aura_personal con neo4j_password_enc null', async () => {
+    test('P3: GraphPruningService._resolveStoreCreds resuelve credenciales render_community con neo4j_password_enc null', async () => {
         supabase.from.mockImplementation((table) => {
             if (table === 'rag_nodes') {
                 return makeChain({
-                    data: { db_engine: 'Neo4j', storage_tier: 'aura_personal' },
+                    data: { db_engine: 'Neo4j', storage_tier: 'render_community' },
                     error: null,
                 });
             }
@@ -155,9 +155,9 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
         expect(res.dbEngine).toBe('Neo4j');
         expect(res.pineconeCreds).toBeNull();
         expect(res.neo4jConfig).toMatchObject({
-            uri: 'neo4j+s://aura-test.databases.neo4j.io',
-            password: 'aura-secret-password',
-            targetDb: 'aura_personal',
+            uri: 'bolt://community-test:7687',
+            password: 'comm-secret-password',
+            targetDb: 'render_community',
         });
     });
 
@@ -208,7 +208,7 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
         });
     });
 
-    test('P8: getRagNeo4jConfig preserva contrato estricto { dbEngine, neo4jConfig } en aura_personal', async () => {
+    test('P8: getRagNeo4jConfig preserva contrato estricto { dbEngine, neo4jConfig } en render_community y byodb', async () => {
         supabase.from.mockImplementation((table) => {
             if (table === 'rag_configs') {
                 return makeChain({
@@ -225,7 +225,7 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
             }
             if (table === 'rag_nodes') {
                 return makeChain({
-                    data: { id: 'inteligencia-militar', db_engine: 'Neo4j', storage_tier: 'aura_personal' },
+                    data: { id: 'inteligencia-militar', db_engine: 'Neo4j', storage_tier: 'render_community' },
                     error: null,
                 });
             }
@@ -236,10 +236,10 @@ describe('CU05 & Multi-Tenant Managed Neo4j Credentials (P1–P9)', () => {
         expect(res).toEqual({
             dbEngine: 'Neo4j',
             neo4jConfig: expect.objectContaining({
-                uri: 'neo4j+s://aura-test.databases.neo4j.io',
-                user: 'aura-user',
-                password: 'aura-secret-password',
-                targetDb: 'aura_personal',
+                uri: 'bolt://community-test:7687',
+                user: 'comm-user',
+                password: 'comm-secret-password',
+                targetDb: 'render_community',
             }),
         });
     });

@@ -95,16 +95,16 @@ class AlertDispatcher {
     if (isRecovery) {
       badge = '✅';
       title = `Recuperación Automática -> ${state}`;
-    } else if (state === 'CRITICAL' || event.type === 'outbox_dead_letter' || event.type === 'aura_heartbeat_failed') {
+    } else if (state === 'CRITICAL' || event.type === 'outbox_dead_letter') {
       badge = '🚨';
       title = event.type === 'state_transition'
         ? `Alerta CRÍTICA: ${event.fromState} -> ${event.toState}`
         : `Alerta Operativa (${event.type})`;
-    } else if (state === 'ELEVATED' || event.type === 'llm_budget_warning' || event.type === 'llm_budget_exhausted') {
+    } else if (state === 'ELEVATED') {
       badge = '⚠️';
       title = event.type === 'state_transition'
         ? `Alerta Preventiva: ${event.fromState} -> ${event.toState}`
-        : `Alerta Presupuesto LLM (${event.type})`;
+        : `Alerta Preventiva (${event.type})`;
     }
 
     const actions = Array.isArray(event.actionsTaken) && event.actionsTaken.length > 0

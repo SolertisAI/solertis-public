@@ -8,7 +8,7 @@ relacionado con
 
 # Registro Analítico de Deudas Técnicas — Solertis
 
-Este documento detalla las **Deudas Técnicas actuales** de la plataforma **Solertis**, verificadas directamente contra el código real (`prototipo/backend`, `prototipo/frontend`, `prototipo/supabase`) y la infraestructura en producción (`api.solertis.dev`, `solertis.dev`, Supabase `<SUPABASE_PROJECT_REF>`), separando claramente las **10 deudas y consideraciones operativas activas** (`DT0` PayPal sandbox, `DT1` auto-pausa Aura Free, `DT12` multi-réplica SSE, `DT15` desacoplamiento de `render_community` a VPS dedicado, `DT16` aprovisionamiento dinámico de VPS/instancias pagas, `DT19` aislamiento del motor ONNX en proceso hijo, `DT20` migración ligera de `uptime-watchdog` a servicio externo dedicado, `DT21` escalamiento a planes pagos de infraestructura, `DT22` offload de embeddings de consulta `preComputedEmbedding` en Web Chat y Gateway `/v1` y `DT23` saneamiento de índices PostgreSQL: 8 índices faltantes en hot paths y 8 redundantes/muertos) de aquellas **13 deudas que ya fueron 100% resueltas y cerradas** (`DT2`, `DT4`, `DT5`, `DT6`, `DT7`, `DT8`, `DT9`, `DT10`, `DT11`, `DT13`, `DT14`, `DT17`, `DT18`).
+Este documento detalla las **Deudas Técnicas actuales** de la plataforma **Solertis**, verificadas directamente contra el código real (`prototipo/backend`, `prototipo/frontend`, `prototipo/supabase`) y la infraestructura en producción (`api.solertis.dev`, `solertis.dev`, Supabase `<SUPABASE_PROJECT_REF>`), separando claramente las **11 deudas y consideraciones operativas activas** (`DT0` PayPal sandbox, `DT1` auto-pausa Aura Free, `DT12` multi-réplica SSE, `DT15` desacoplamiento de `render_community` a VPS dedicado, `DT16` aprovisionamiento dinámico de VPS/instancias pagas, `DT19` aislamiento del motor ONNX en proceso hijo, `DT20` migración ligera de `uptime-watchdog` a servicio externo dedicado, `DT21` escalamiento a planes pagos de infraestructura, `DT22` offload de embeddings de consulta `preComputedEmbedding` en Web Chat y Gateway `/v1`, `DT23` saneamiento de índices PostgreSQL: 8 índices faltantes en hot paths y 8 redundantes/muertos y `DT24` integración futura de Elasticsearch para búsqueda de `rag_nodes` y `mcp_nodes`) de aquellas **13 deudas que ya fueron 100% resueltas y cerradas** (`DT2`, `DT4`, `DT5`, `DT6`, `DT7`, `DT8`, `DT9`, `DT10`, `DT11`, `DT13`, `DT14`, `DT17`, `DT18`).
 
 ---
 
@@ -33,6 +33,7 @@ quadrantChart
     "DT21: Escalamiento a Planes Pagos (Render/Upstash/Supabase)": [0.35, 0.85]
     "DT22: Offload preComputedEmbedding en Web Chat y /v1": [0.30, 0.55]
     "DT23: Saneamiento de Índices PG (8 Faltantes + 8 Redundantes)": [0.18, 0.62]
+    "DT24: Integrar Elasticsearch para Búsqueda (rag_nodes / mcp_nodes)": [0.50, 0.55]
 ```
 
 ---
@@ -51,13 +52,13 @@ quadrantChart
   - La ingesta está desacoplada mediante el patrón **Transactional Outbox** (`public.rag_sync_outbox` + `RagSyncOutboxWorker.js`) con `MERGE` idempotente (`:DatoRAG:Dato`), backoff exponencial y cola `dead_letter`.
   - Bajo el modelo **BYODB**, cada propietario asocia su propia instancia Neo4j y/o Pinecone por `rag_configs` a través de `IVectorStore` / `VectorStoreFactory`.
   - **Aislamiento de índices vectoriales por dimensión (`Neo4jHelper.js` + `Neo4jSqlWriter.js`)**: Los nodos se etiquetan automáticamente como `:Dato:Dato_<dim>` y `:Concepto:Concepto_<dim>` creando índices HNSW independientes (`dato_embeddings_384`, `dato_embeddings_768`, `dato_embeddings_1536`, `dato_embeddings_3072`) con fallback retrocompatible a `dato_embeddings`. Dos RAGs con distintos modelos de embedding pueden compartir la misma instancia Neo4j sin colisionar.
-  - **Arquitectura Multi-Tenant de 2 Capas + BYODB (`Neo4jTenantRouter` + `MandatoryRagScopeWrapper` + `AuraHeartbeatCron`)**:
-    1. Capa 1 `aura_personal` (`neo4j+s://<NEO4J_AURA_INSTANCE_ID>.databases.neo4j.io`) protegida contra auto-pausa (72h) y destrucción (30d) mediante triple capa de Heartbeat (`MERGE (h:Heartbeat {id: 1}) SET h.last_ping = datetime()`): timer local `systemd --user` (12h, `Persistent=true`), `AuraHeartbeatCron` embebido en backend (36h) y GitHub Actions diario (`06:00 UTC`).
-    2. Capa 2 `render_community` auto-hospedada en Render Private Service (`deploy/neo4j-community/Dockerfile` con límites JVM `heap_initial=512m`, `heap_max=768m`, `pagecache=450m` y `db.transaction.timeout=15s`), protegida por `CommunityQuotaAndHardCapGuard` (60 MB por usuario + Freno de Mano Global al 85% con `community_rag_waitlist`).
+  - **Arquitectura Multi-Tenant de 2 Tiers (`Neo4jTenantRouter` + `MandatoryRagScopeWrapper`)**:
+    1. Tier `byodb`: cada propietario (incluidos los 4 RAGs oficiales de lanzamiento) conecta su propia instancia Neo4j AuraDB / Bolt o Pinecone con credenciales cifradas en `rag_configs` (`neo4j_password_enc` / `pinecone_api_key_enc`), sin variables personales ni crons de keep-alive acoplados al backend web.
+    2. Tier `render_community`: Neo4j Community Edition auto-hospedado en red privada (`deploy/neo4j-community/Dockerfile` con límites JVM `heap_initial=512m`, `heap_max=768m`, `pagecache=450m` y `db.transaction.timeout=15s`), protegido por `CommunityQuotaAndHardCapGuard` (60 MB por usuario + Freno de Mano Global al 85% con `community_rag_waitlist`).
     3. Wrapper obligatorio de aislamiento `MandatoryRagScopeWrapper` que exige `$ragId` parametrizado e índices `FOR (n:Dato|Fuente|Concepto) ON (n.rag_id)`.
   - `Neo4jHelper.js` reutiliza un pool cacheado de drivers Bolt (`driverCache`).
-- **Único punto operativo remanente (fuera del código)**:
-  - Las instancias gratuitas de **Neo4j AuraDB Free** (como anteriormente `<NEO4J_AURA_SECONDARY_INSTANCE_ID>` o la actual `<NEO4J_AURA_INSTANCE_ID>.databases.neo4j.io`) se pausan automáticamente tras 72h sin escrituras (y se destruyen tras 30 días de inactividad), por lo que es clave mantener activa la triple capa de Heartbeat y el constraint `CREATE CONSTRAINT dato_rag_hash_unique IF NOT EXISTS FOR (d:DatoRAG) REQUIRE (d.rag_id, d.content_hash) IS UNIQUE;` (ya aplicado en `<NEO4J_AURA_INSTANCE_ID>`).
+- **Único punto operativo remanente (fuera del código web)**:
+  - Las instancias gratuitas de **Neo4j AuraDB Free** conectadas bajo `byodb` se pausan automáticamente tras 72h sin escrituras (y se destruyen tras 30 días de inactividad). Para instancias personales del creador, el keep-alive corre como servicio local autónomo fuera de la web (`aura-pi-keepalive/` con `systemd --user` en Raspberry Pi).
 - **Mitigación operativa**: Usar AuraDB Professional (sin auto-pausa) para nodos productivos o reanudar desde consola cuando sea tier Free.
 
 ---
@@ -80,7 +81,7 @@ quadrantChart
   - En el MVP actual, todos los RAGs comunitarios gratuitos de los usuarios comparten **una única instancia Docker (`solertis-neo4j-community`)** alojada como **Private Service** dentro de la misma cuenta/infraestructura de Render junto con `solertis-backend`, limitada a `2 GB RAM` (`heap_initial=512m`, `heap_max=768m`, `pagecache=450m`) y `10 GB` de disco persistente (`/data`).
   - Aunque `CommunityQuotaAndHardCapGuard` protege la estabilidad del servicio mediante cuotas por usuario (`60 MB` / `25,000` nodos) y un **Freno de Mano Global al 85%** que deriva nuevas solicitudes a `community_rag_waitlist`, compartir un único contenedor en Render impone un techo físico y riesgo de contención (*noisy neighbors*) al crecer la base de usuarios gratuitos.
 - **Mitigación y Plan de Evolución**:
-  - `Neo4jTenantRouter` ya desacopla lógicamente `target_db` (`render_community` / `aura_personal` / `owner_byodb`) de las URLs públicas `/r/<slug>`. En fase de crecimiento, bastará desplegar la misma imagen (`deploy/neo4j-community/Dockerfile`) en un **VPS dedicado** (mayor RAM/NVMe y menor costo por GB que Render) y actualizar `COMMUNITY_NEO4J_URI` sin romper enlaces ni consultas existentes.
+  - `Neo4jTenantRouter` ya desacopla lógicamente `target_db` (`render_community` / `byodb`) de las URLs públicas `/r/<slug>`. En fase de crecimiento, bastará desplegar la misma imagen (`deploy/neo4j-community/Dockerfile`) en un **VPS dedicado** (mayor RAM/NVMe y menor costo por GB que Render) y actualizar `COMMUNITY_NEO4J_URI` sin romper enlaces ni consultas existentes.
 
 ---
 
@@ -89,7 +90,7 @@ quadrantChart
 - **Estado**: 🟡 **FUERA DE ALCANCE DEL MVP (Planificada para Fase de Escalado Comercial)**.
 - **Descripción**:
   - Actualmente no existe un sistema automatizado (orquestador de infraestructura vía API de Hetzner, DigitalOcean, AWS o Neo4j Aura API, ni flujos de Terraform/Cloud-Init + facturación recurrente) capaz de **aprovisionar, asegurar, monitorear y destruir dinámicamente nuevos VPS o instancias Neo4j dedicadas pagas** para clientes que quieran alojamiento gestionado dedicado en Solertis.
-  - Hoy el sistema soporta únicamente los 3 modos del MVP: `aura_personal` (4 RAGs oficiales), `render_community` (capa gratuita compartida) y `owner_byodb` (el creador trae su propia URI de Neo4j AuraDB o Pinecone).
+  - Hoy el sistema soporta únicamente los 2 modos del MVP: `render_community` (capa gratuita compartida) y `byodb` (el creador trae su propia URI de Neo4j AuraDB, Bolt o Pinecone con credenciales cifradas en `rag_configs`).
 - **Mitigación y Plan de Evolución**:
   - La tabla de ruteo (`rag_nodes.storage_tier`, `resolve_rag_route_by_slug`) y `Neo4jTenantRouter` quedaron diseñadas para aceptar futuras URIs dedicadas por tenant sin cambiar las rutas `/r/<slug>`. Cuando se habiliten planes pagos de hosting dedicado, se deberá implementar un `DedicatedVpsProvisioningService` con alta/baja automática, cifrado en Vault y reconciliación con facturación.
 
@@ -170,6 +171,17 @@ quadrantChart
 
 ---
 
+### DT24: Integración Futura de Elasticsearch para Búsqueda de `rag_nodes` y `mcp_nodes` desde las Tres Vistas
+- **Categoría**: Búsqueda / Escalabilidad de Catálogo y Experiencia de Usuario.
+- **Estado**: 🟡 **PLANIFICADA A FUTURO (Cuando el proyecto Solertis esté establecido)**.
+- **Descripción**:
+  - Actualmente la búsqueda y filtrado de los diferentes `rag_node` (`rag_nodes`) y `mcp_nodes` desde las tres vistas de la plataforma se resuelve directamente contra PostgreSQL (Supabase).
+  - A medida que el proyecto Solertis se consolide y crezca el volumen de nodos publicados, las consultas de texto libre, relevancia, autocompletado y facetas combinadas entre las tres vistas requerirán un motor de búsqueda dedicado.
+- **Mitigación y Plan de Evolución**:
+  - Cuando Solertis esté establecido, integrar una base de datos **Elasticsearch** sincronizada (p. ej. vía outbox/eventos de creación y actualización de `rag_nodes` y `mcp_nodes`) para simplificar y acelerar la búsqueda unificada desde las tres vistas.
+
+---
+
 ## 3. Historial de Deudas Técnicas 100% Resueltas (Cerradas en Fases 0–8)
 
 | ID | Deuda Técnica Resuelta | Cómo se Resolvió en el Código y Producción |
@@ -185,7 +197,7 @@ quadrantChart
 | ✅ **DT11** | **Dependencias sin Uso y Archivos Legacy Remanentes** | Eliminados `backend/controllers/RagController.js`, `frontend/src/services/walletService.ts`, el endpoint stub `PUT /:id/tools/:tool_id/promote` (`501`) en `rag.routes.js` y `promoteTool` en `ragService.ts`. Desinstalados `pg-boss`, `lru-cache`, `cross-fetch`, `pino-roll` en backend y `zustand`, `zod`, `canvas-confetti`, `@hookform/resolvers` en frontend. |
 | ✅ **DT13** | **Pipeline CI/CD Automatizado en GitHub Actions** | Creado `.github/workflows/ci.yml` en Node.js 22 LTS para `push` y `pull_request` a `main` con 2 jobs en paralelo: `backend-ci` (`npm ci`, `npx jest --runInBand --forceExit`, `npm audit --omit=dev --audit-level=high`) y `frontend-ci` (`npm ci`, `npx tsc --noEmit`, `npx vitest run`, `npm run build`, `npm audit --omit=dev --audit-level=high`). |
 | ✅ **DT14** | **Cierre Final del Ciclo *Expand-and-Contract* (Código + Base de Datos)** | Extraídas todas las consultas directas `supabase.from(...)` remanentes en `RagNodeController.js` y `auth.routes.js` (`POST /api/auth/profile`) hacia los controladores BCE (`control_CrearConfigurarNodoRAG`, `control_EvaluarRagasPodarGrafo`, `control_GestionarCampanaEscrow`, `control_GestionarPerfilYPrivacidadGDPR`) y `DomainEntities.js` sin ningún `SELECT *`. Aplicada en producción la migración `20261129_phase7_drop_nullified_secret_columns.sql` ejecutando `DROP COLUMN` sobre `consumer_api_keys.api_key` y `tools.headers` tras verificar `0` filas no nulas. |
-| ✅ **DT17** | **Deuda Oculta Crítica: Fugas Silenciosas de API Keys del Servidor (`process.env.*`) y Bypass de BYOK en Providers, Ingesta, Embeddings y Escalación `aura_personal`** | Detectada mediante auditoría de seguridad sobre el backend: (1) los providers de bajo nivel (`services/llm/deepseek.js`, `gemini.js`, `openai.js`, `claude.js`) hacían fallback silencioso a `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY` y `ANTHROPIC_API_KEY` cuando `opts.apiKey` estaba vacío, e incluso `deepseek.js` redirigía silenciosamente a `geminiChat()` con `GOOGLE_API_KEY` ante un error `401` de una key BYOK inválida; (2) `Extractor.js`, `Embedder.js`, `SqlIngestionService.js`, `RetrievalStrategies.js`, `McpRagCommands.js`, `RagasEvaluationService.js`, `ConceptMergeService.js`, `CaptureFunnelService.js`, `UtilityJudgeService.js` y `CaptureExtractionService.js` consumían keys del servidor o no descifraban `api_key_enc`; y (3) `ReActInferenceTemplate.js` y `Neo4jTenantRouter.js` aceptaban `config.advanced.storageTier` (JSONB mutable) como fallback para `aura_personal`. **Resolución:** eliminados todos los fallbacks a `process.env.*` y el fallback cruzado DeepSeek→Gemini (fail-closed `400 BYOK_CREDENTIALS_REQUIRED`), `Extractor.js` cae a `{ provider: 'basic' }` ($0), `Embedder.js`/`SqlIngestionService.js` descifran `api_key_enc` vía `modelCrypto`, se ignoró `config.advanced.storageTier` para `aura_personal` y se añadió la suite de regresión `backend/tests/byokLeakProtection.test.js` (80/80 suites, 770/770 tests en verde). |
+| ✅ **DT17** | **Deuda Oculta Crítica: Fugas Silenciosas de API Keys del Servidor (`process.env.*`), Subsidio Preferencial `DEEPSEEK_API_KEY` / `aura_personal` y Heartbeat Acoplado** | Eliminados el 100% de fallbacks a `process.env.*` (`DEEPSEEK_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `PINECONE_API_KEY`, `AURA_PERSONAL_NEO4J_*`) en providers LLM, `Extractor`, `Embedder`, `ReActInferenceTemplate` y `Neo4jTenantRouter`. Consolidada la plataforma en solo **2 `storage_tier` (`byodb` y `render_community`)**, igualando los 4 nodos oficiales a `byodb` con credenciales cifradas en `rag_configs` (`scripts/migrate_official_rags_to_byodb.js`), extirpando `AuraHeartbeatCron` / `aura-heartbeat.yml` del código web (movido a kit local autónomo `aura-pi-keepalive/` para Raspberry Pi) e incorporando `dailyChatLimitPerUser` en `DangerZone` para proteger los tokens de cualquier creador exclusivamente en la ventana de Chat Web (`entryPoint === 'chat_web'`) sin restringir el API Gateway (`/v1` ni `sk-rag-...`). |
 | ✅ **DT18** | **Referencias Legacy a la Insignia `"Experto"` y Desalineación de `+30 Monedas` por Contribución en Foros** | Eliminadas todas las referencias legacy a la insignia `"Experto"` / `"Experto Calificado"` y a la recompensa retirada de `+30 Monedas` por respuestas en foro en `frontend/src/app/docs/page.tsx` (tarjeta `docs.expert.badge*` y viñeta `docs.economy.coin2`), `frontend/src/app/early-adopter/page.tsx` (sección 3 `section-recompensas-foro`, renumerando FAQ a `3.`), los 12 diccionarios i18n (`docs{,En,Pt,Zh}.ts`, `earlyAdopter{,En,Pt,Zh}.ts`, `{es,en,pt,zh}.ts` con paridad 100% verificada) y la documentación (`prototipo/docs/MANUAL_USUARIO.md`, `documentacion/docs/MANUAL_USUARIO.md` e `insignias-donaciones-y-comisiones.md`). Añadido filtro defensivo `LEGACY_REMOVED_BADGES` (`EXPERTO`, `ESPECIALISTA`, `EXPERT`, `EXPERTO_CALIFICADO`) en `BadgesSection.tsx` manteniendo intactas todas las insignias vigentes (`EARLY_ADOPTER`, `NUEVO_APRENDIZ`, `KING_OF_NODES`, `REY_DE_NODOS`, `GOAT`, `CONTRIBUIDOR`, `INVERSOR`, `DIGNATARIO`, `FIRST_*`). |
 
 ---
@@ -195,7 +207,7 @@ quadrantChart
 | ID | Deuda Técnica Activa | Gravedad | Complejidad | Estado | Acción Recomendada |
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **DT0** | Pagos PayPal con claves/entorno `sandbox` | Alta (en lanzamiento comercial) | Baja | Activa | Migrar credenciales de PayPal a `live` en Render y Vercel antes de habilitar cobros reales. |
-| **DT1** | Auto-Pausa en Neo4j AuraDB Free *(código e índices por dimensión resueltos)* | Baja | Baja | Mitigada (triple Heartbeat 12h/36h/24h en `<NEO4J_AURA_INSTANCE_ID>`) | Mantener activo el timer `systemd` / Secrets en GitHub Actions o migrar a Aura Pro. |
+| **DT1** | Auto-Pausa en Neo4j AuraDB Free *(código e índices por dimensión resueltos)* | Baja | Baja | Mitigada (keep-alive externo local en Raspberry Pi fuera de la web) | Mantener activo el servicio autónomo `aura-pi-keepalive` en Raspberry Pi o migrar a Aura Pro. |
 | **DT12** | Sticky Sessions SSE MCP Multi-Réplica | Media | Media | Activa al escalar $>1$ réplica | Configurar Sticky Sessions o Pub/Sub Redis antes de escalar Render a $\ge 2$ instancias. |
 | **DT15** | RAGs comunitarios (`render_community`) en instancia compartida de Render | Alta | Media | Activa para escalado (Hard Cap 85% en MVP) | Desacoplar `solertis-neo4j-community` hacia un VPS dedicado cuando crezca el volumen comunitario. |
 | **DT16** | Sin sistema de aprovisionamiento dinámico para nuevos VPS pagos | Alta | Alta | Fuera de alcance MVP (diseño desacoplado listo) | Implementar `DedicatedVpsProvisioningService` (Terraform/API Cloud + billing) en fase comercial. |
@@ -204,6 +216,7 @@ quadrantChart
 | **DT21** | Escalamiento a planes pagos (Render Standard 2 GB, Upstash PAYG, Supabase Pro) | Alta (en crecimiento) | Baja | Planificada (post-20 usuarios activos) | Activar upgrades graduales según alertas de `SystemHealthGovernor` y consumo mensual real. |
 | **DT22** | Offload de embeddings de consulta (`preComputedEmbedding`) no cableado en Web Chat (`CU08`) ni Gateway `/v1` (`CU11`) | Media | Baja | Activa | Cablear `lib/preComputedEmbedding.js` en `control_ConsultarChatRAG.js`, `OpenAICompatibilityAdapter.js` y `frontend/src/hooks/useChat.ts` (ya operativo en `CU12` MCP `search_context`). |
 | **DT23** | Saneamiento de índices PostgreSQL (8 índices faltantes en hot paths/crons y 8 redundantes/muertos) | Media-Alta | Baja | Activa (Quick Win) | Desplegar migración con `CREATE/DROP INDEX CONCURRENTLY` para los 8 faltantes y 8 redundantes detallados en [D_Entidad_Relacion](D_entidad_Relacion/D_Entidad_Relacion.md) (§5.3 y §5.4). |
+| **DT24** | Integración futura de Elasticsearch para búsqueda de `rag_nodes` y `mcp_nodes` desde las tres vistas | Media | Media | Planificada (post-consolidación de Solertis) | Integrar Elasticsearch sincronizado con `rag_nodes` y `mcp_nodes` para simplificar y acelerar la búsqueda desde las tres vistas. |
 
 ---
 

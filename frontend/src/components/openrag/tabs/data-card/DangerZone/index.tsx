@@ -3,6 +3,7 @@
 import { AlertTriangle, CircleDot } from "lucide-react";
 import { StatusVisibilityPanel } from "./StatusVisibilityPanel";
 import { TopKPanel } from "./TopKPanel";
+import { DailyChatLimitPanel } from "./DailyChatLimitPanel";
 import { ModelsConfigPanel } from "./ModelsConfigPanel";
 import { RagasMetricsPanel } from "./RagasMetricsPanel";
 import { PricingPanel } from "./PricingPanel";
@@ -76,6 +77,9 @@ interface DangerZoneProps {
   cypherInstructions: string;
   isUpdatingCypher: boolean;
   onSaveCypher: (enabled: boolean, instructions: string) => void;
+  dailyChatLimitPerUser: number;
+  isUpdatingChatLimit: boolean;
+  onSaveChatLimit: (limit: number) => void;
   pruningSuggestions: PruningSuggestions | null | undefined;
   isApplyingPruning: boolean;
   onApplyPruning: () => void;
@@ -119,6 +123,9 @@ export function DangerZone({
   cypherInstructions,
   isUpdatingCypher,
   onSaveCypher,
+  dailyChatLimitPerUser,
+  isUpdatingChatLimit,
+  onSaveChatLimit,
   pruningSuggestions,
   isApplyingPruning,
   onApplyPruning,
@@ -150,6 +157,12 @@ export function DangerZone({
         isUpdatingTopK={isUpdatingTopK}
         onTopKChange={onTopKChange}
         onSave={onSaveTopK}
+      />
+
+      <DailyChatLimitPanel
+        dailyChatLimitPerUser={dailyChatLimitPerUser}
+        isUpdating={isUpdatingChatLimit}
+        onSave={onSaveChatLimit}
       />
 
       <ModelsConfigPanel

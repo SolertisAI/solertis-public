@@ -352,6 +352,13 @@ const tabsEn = {
   "tabs.dangerZone.topK.save": "Save",
   "tabs.dangerZone.topK.saving": "Saving...",
 
+  // Danger Zone — Daily Chat Limit per User
+  "tabs.dangerZone.chatLimit.title": "Daily Web Chat query limit per user",
+  "tabs.dangerZone.chatLimit.description": "Protects your tokens when you fund this node's inference model (0 = unlimited). Applies only to the Web Chat window; never restricts API Gateway calls or users providing their own API Key (BYOK).",
+  "tabs.dangerZone.chatLimit.unlimitedHint": "0 = Unlimited",
+  "tabs.dangerZone.chatLimit.save": "Save",
+  "tabs.dangerZone.chatLimit.saving": "Saving...",
+
   // Danger Zone — Evaluation Models
   "tabs.dangerZone.eval.title": "Evaluation models",
   "tabs.dangerZone.eval.description": "Configure the models that will be used to evaluate the quality of this RAG's responses.",

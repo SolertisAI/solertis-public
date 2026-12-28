@@ -105,6 +105,7 @@ export interface RagNetwork {
   };
   pricingModel?: "free" | "paid";
   pricePerCall?: number;
+  dailyChatLimitPerUser?: number;
   cypherRetrievalEnabled?: boolean;
   cypherInstructions?: string;
   limitations?: string[];
@@ -130,7 +131,7 @@ export interface RagNetwork {
   }[];
   license?: string;
   slug?: string;
-  storageTier?: "byodb" | "aura_personal" | "render_community";
+  storageTier?: "byodb" | "render_community";
   sizeBytes?: number;
   nodeCount?: number;
   evaluationModels?: {
@@ -192,7 +193,10 @@ export function snakeToCamelRag(apiRag: any): RagNetwork {
   return {
     id: apiRag.id,
     slug: apiRag.slug || apiRag.id,
-    storageTier: apiRag.storage_tier || config?.advanced?.storageTier || "byodb",
+    storageTier:
+      apiRag.storage_tier === "render_community" || config?.advanced?.storageTier === "render_community"
+        ? "render_community"
+        : "byodb",
     sizeBytes: Number(apiRag.size_bytes || 0),
     nodeCount: Number(apiRag.node_count || 0),
     title: apiRag.title || apiRag.name || apiRag.id,
@@ -276,6 +280,11 @@ export function snakeToCamelRag(apiRag: any): RagNetwork {
     },
     pricingModel: config?.advanced?.pricingModel || apiRag.pricing_model || "free",
     pricePerCall: config?.advanced?.pricePerCall || apiRag.price_per_call || 0,
+    dailyChatLimitPerUser:
+      Number.isInteger(Number(config?.advanced?.dailyChatLimitPerUser)) &&
+      Number(config?.advanced?.dailyChatLimitPerUser) > 0
+        ? Number(config.advanced.dailyChatLimitPerUser)
+        : 0,
     cypherRetrievalEnabled: !!config?.advanced?.cypherRetrievalEnabled,
     cypherInstructions: config?.advanced?.cypherInstructions || "",
     ragasMetrics:

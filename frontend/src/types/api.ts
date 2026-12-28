@@ -59,7 +59,7 @@ export interface ApiUser {
 export interface ApiRagNode {
   id: string;
   slug?: string;
-  storage_tier?: "byodb" | "aura_personal" | "render_community";
+  storage_tier?: "byodb" | "render_community";
   size_bytes?: number;
   node_count?: number;
   owner_id: string;

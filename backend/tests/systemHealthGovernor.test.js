@@ -17,6 +17,7 @@ const JobQueueService = require('../services/JobQueueService');
 const { CommunityQuotaAndHardCapGuard } = require('../services/rag/CommunityQuotaAndHardCapGuard');
 const ragTenantProtection = require('../middleware/ragTenantProtection');
 const { ReActInferenceTemplate } = require('../services/chat/ReActInferenceTemplate');
+const modelCrypto = require('../lib/modelCrypto');
 
 function makeSnapshot(overrides = {}) {
   return {
@@ -51,16 +52,7 @@ function makeSnapshot(overrides = {}) {
     },
     dependencies: {
       redis: { connected: true, mode: 'redis', status: 'ready' },
-      auraHeartbeat: { ok: true },
       ...(overrides.dependencies || {}),
-    },
-    llmBudget: {
-      date: '2026-12-03',
-      count: 0,
-      limit: 1000,
-      ratio: 0,
-      remaining: 1000,
-      ...(overrides.llmBudget || {}),
     },
   };
 }
@@ -190,74 +182,79 @@ describe('SystemHealthGovernor — Máquina de Estados Autónoma con Histéresis
     ]);
   });
 
-  test('Freno financiero LLM_BUDGET_GUARD bloquea consultas sin BYOK al superar DAILY_SUBSIDIZED_LLM_MAX_CALLS pero permite BYOK', async () => {
-    const prevNodeEnv = process.env.NODE_ENV;
-    const prevDeepseek = process.env.DEEPSEEK_API_KEY;
-    const prevLimit = process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS;
+  test('Límite diario de Chat Web por usuario (dailyChatLimitPerUser) frena abuso de tokens del creador en chat_web sin afectar BYOK, creador ni API Gateway', async () => {
+    const memRedis = new RedisCache({ forceMemory: true });
+    const tpl = new ReActInferenceTemplate({
+      redisCache: memRedis,
+      nowFn: () => Date.parse('2026-12-22T15:00:00Z'),
+    });
 
-    try {
-      process.env.NODE_ENV = 'production';
-      process.env.DEEPSEEK_API_KEY = 'sk-platform-subsidized-test';
-      process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS = '2';
+    const rag = { id: 'rag-creator-1', creator_id: 'owner-user-1', storage_tier: 'byodb' };
+    const configWithLimit = {
+      inference_model: 'deepseek-chat',
+      advanced: {
+        dailyChatLimitPerUser: 2,
+        inferenceModel: modelCrypto.encryptModelApiKey({
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          apiKey: 'sk-creator-funded-key',
+        }),
+      },
+    };
 
-      const memRedis = new RedisCache({ forceMemory: true });
-      const collector = new SystemMetricsCollector({
-        redisCache: memRedis,
-        dailySubsidizedLlmLimit: 2,
-        logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
-      });
+    const credsSponsored = tpl.resolveModelCredentials(configWithLimit, {}, rag);
+    expect(credsSponsored.isCreatorSponsored).toBe(true);
 
-      const budgetAlerts = [];
-      const governor = new SystemHealthGovernor({
-        collector,
-        logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
-      });
-      governor.subscribe({ update: (ev) => budgetAlerts.push(ev) });
+    // Usuario consumidor A en Chat Web: consultas 1 y 2 permitidas
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsSponsored, { userId: 'visitor-a' }, { ctx: { entryPoint: 'chat_web' } })
+    ).resolves.toMatchObject({ allowed: true, count: 1, limit: 2 });
 
-      const tpl = new ReActInferenceTemplate({
-        metricsCollector: collector,
-        healthGovernor: governor,
-      });
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsSponsored, { userId: 'visitor-a' }, { ctx: { entryPoint: 'chat_web' } })
+    ).resolves.toMatchObject({ allowed: true, count: 2, limit: 2 });
 
-      const ragAura = { id: 'rag-official-1', storage_tier: 'aura_personal' };
-      const configNoCreatorKey = {
-        inference_model: 'deepseek-chat',
-        advanced: { inferenceModel: { provider: 'deepseek', model: 'deepseek-chat' } },
-      };
+    // Consulta 3 del mismo usuario en Chat Web: bloqueada con 429 USER_DAILY_CHAT_LIMIT_EXCEEDED
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsSponsored, { userId: 'visitor-a' }, { ctx: { entryPoint: 'chat_web' } })
+    ).rejects.toMatchObject({
+      statusCode: 429,
+      code: 'USER_DAILY_CHAT_LIMIT_EXCEEDED',
+      dailyLimit: 2,
+      currentCount: 3,
+    });
 
-      // Llamada 1 y 2 subsidiadas: permitidas
-      const credsSub = tpl.resolveModelCredentials(configNoCreatorKey, {}, ragAura);
-      expect(credsSub.isPlatformSubsidized).toBe(true);
-      await expect(tpl.enforceSubsidizedLlmBudget(ragAura, credsSub)).resolves.toMatchObject({ allowed: true, count: 1 });
-      await expect(tpl.enforceSubsidizedLlmBudget(ragAura, credsSub)).resolves.toMatchObject({ allowed: true, count: 2 });
+    // Otro usuario B tiene su propio cupo independiente
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsSponsored, { userId: 'visitor-b' }, { ctx: { entryPoint: 'chat_web' } })
+    ).resolves.toMatchObject({ allowed: true, count: 1, limit: 2 });
 
-      // Llamada 3 subsidiada: rechazada con 429 SUBSIDIZED_LLM_DAILY_LIMIT
-      await expect(tpl.enforceSubsidizedLlmBudget(ragAura, credsSub)).rejects.toMatchObject({
-        statusCode: 429,
-        code: 'SUBSIDIZED_LLM_DAILY_LIMIT',
-      });
+    // El propio creador del nodo JAMÁS se bloquea en su nodo
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsSponsored, { userId: 'owner-user-1' }, { ctx: { entryPoint: 'chat_web' } })
+    ).resolves.toMatchObject({ allowed: true, skipped: true, reason: 'owner_exempt' });
 
-      // Llamada con BYOK del usuario: SIEMPRE permitida aunque el cupo subsidiado esté agotado
-      const credsByok = tpl.resolveModelCredentials(
-        configNoCreatorKey,
-        { consumerApiKey: 'sk-user-byok-key', consumerModel: 'deepseek-chat', consumerProvider: 'deepseek' },
-        ragAura
-      );
-      expect(credsByok.isPlatformSubsidized).toBe(false);
-      await expect(tpl.enforceSubsidizedLlmBudget(ragAura, credsByok)).resolves.toMatchObject({
-        allowed: true,
-        skipped: true,
-      });
+    // Consultas por API Gateway (/v1 openai_compat o sk-rag-... api_key) JAMÁS son limitadas por el tope de Chat Web
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsSponsored, { userId: 'visitor-a' }, { ctx: { entryPoint: 'openai_compat' } })
+    ).resolves.toMatchObject({ allowed: true, skipped: true, reason: 'non_web_entrypoint' });
 
-      // Alerta 100% emitida al observador
-      expect(budgetAlerts.some((e) => e.type === 'llm_budget_exhausted')).toBe(true);
-      memRedis.clear();
-    } finally {
-      process.env.NODE_ENV = prevNodeEnv;
-      process.env.DEEPSEEK_API_KEY = prevDeepseek;
-      if (prevLimit === undefined) delete process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS;
-      else process.env.DAILY_SUBSIDIZED_LLM_MAX_CALLS = prevLimit;
-    }
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsSponsored, { userId: 'visitor-a' }, { ctx: { entryPoint: 'api_key' } })
+    ).resolves.toMatchObject({ allowed: true, skipped: true, reason: 'non_web_entrypoint' });
+
+    // Usuario A que agotó su cupo gratuito pero aporta su propia API Key (BYOK): SIEMPRE permitido
+    const credsByok = tpl.resolveModelCredentials(
+      configWithLimit,
+      { consumerApiKey: 'sk-user-byok-key', consumerModel: 'deepseek-chat', consumerProvider: 'deepseek' },
+      rag
+    );
+    expect(credsByok.isCreatorSponsored).toBe(false);
+    await expect(
+      tpl.enforceUserDailyChatLimit(rag, configWithLimit, credsByok, { userId: 'visitor-a' }, { ctx: { entryPoint: 'chat_web' } })
+    ).resolves.toMatchObject({ allowed: true, skipped: true, reason: 'byok_or_agnostic' });
+
+    memRedis.clear();
   });
 
   test('AlertDispatcher aplica cooldown anti-spam (15 min), despacha a Telegram/Webhook con fetch nativo y es fail-safe', async () => {

@@ -89,13 +89,6 @@ router.get('/docs-feedback', requireAdminRead, AdminController.getDocsFeedbackSt
 // ── Módulo de Adquisición de Aprendizaje Continuo ──
 router.post('/utility/recompute', requireAdminWrite, AdminController.recomputeUtility);
 
-// Disparo manual y estado del Heartbeat de AuraDB Free (aura_personal)
-router.post('/aura-heartbeat', requireAdminWrite, async (_req, res) => {
-  const { auraHeartbeatCron } = require('../cron/auraHeartbeatCron');
-  const status = await auraHeartbeatCron.ping();
-  return res.status(status.ok || status.skipped ? 200 : 503).json(status);
-});
-
 // ── Watchdog Autónomo y Alertas ($0) — SystemHealthGovernor ──
 router.get('/watchdog', requireAdminRead, AdminController.getWatchdogStatus);
 router.post('/watchdog/override', requireAdminWrite, AdminController.overrideWatchdogState);

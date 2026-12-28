@@ -64,13 +64,7 @@ class RagNodeBuilder {
     if (this._isWizard) {
       const infraMeta = this.infrastructureFactory.resolveInfrastructureMetadata(form);
       const rawTier = String(form.storageTier || form.storage_tier || 'byodb').trim().toLowerCase();
-      // Seguridad: 'aura_personal' está reservada para aprovisionamiento interno/oficial (`allowPersonalTier`)
-      const storageTier =
-        rawTier === 'render_community'
-          ? 'render_community'
-          : rawTier === 'aura_personal' && form._allowPersonalTier === true
-          ? 'aura_personal'
-          : 'byodb';
+      const storageTier = rawTier === 'render_community' ? 'render_community' : 'byodb';
 
       const estimatedBytes = Array.isArray(form.staticSources)
         ? form.staticSources.reduce((acc, s) => acc + Buffer.byteLength(String(s?.content || ''), 'utf8'), 0)
@@ -117,7 +111,7 @@ class RagNodeBuilder {
         tags: form.tags || [],
         visibility: form.visibility || 'public',
         db_engine: form.db_engine || 'Neo4j',
-        storage_tier: form.storage_tier || 'byodb',
+        storage_tier: form.storage_tier === 'render_community' ? 'render_community' : 'byodb',
         license: form.license || 'MIT',
         pricing_model: form.pricing_model || 'free',
         price_per_call: Number(form.price_per_call) || 0,

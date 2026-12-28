@@ -24,11 +24,18 @@ const publicReadRateLimiter = rateLimiter({
   message: 'Demasiadas lecturas públicas. Intente de nuevo más tarde.',
 });
 
-const slugChatRateLimiter = createRagScopedRateLimiter({
+const chatRateLimiter = rateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 50,
+  prefix: 'chat',
+  message: 'Límite de mensajes de chat alcanzado. Intente de nuevo más tarde.',
+});
+
+const ragTenantQueryLimiter = createRagScopedRateLimiter({
   windowMs: 60 * 1000,
-  maxPerIp: 20,
-  maxPerRag: 120,
-  scope: 'slug_chat',
+  maxPerIp: 25,
+  maxPerRag: 150,
+  scope: 'chat',
 });
 
 /**
@@ -70,23 +77,30 @@ router.get('/:slug', publicReadRateLimiter, async (req, res, next) => {
 
 /**
  * POST /api/r/:slug/chat
- * Resuelve el slug hacia `req.params.id`, aplica rate limiting en Redis por `(rag_id, IP)`
+ * Resuelve primero el slug hacia `req.params.id` para compartir exactamente
+ * los mismos buckets de rate limiting (`chat` + `rag:rl:chat:*`) que `/api/rags/:id/chat`,
  * y delega en `RagChatController.chat`.
  */
-router.post('/:slug/chat', slugChatRateLimiter, async (req, res, next) => {
-  try {
-    const route = await neo4jTenantRouter.resolveRoute(req.params.slug);
-    if (!route) {
-      return res.status(404).json({ error: 'RAG no encontrado para el slug especificado.' });
+router.post(
+  '/:slug/chat',
+  chatRateLimiter,
+  async (req, res, next) => {
+    try {
+      const route = await neo4jTenantRouter.resolveRoute(req.params.slug);
+      if (!route) {
+        return res.status(404).json({ error: 'RAG no encontrado para el slug especificado.' });
+      }
+      if (route.status === 'SUSPENDED') {
+        return res.status(503).json({ error: 'Este nodo RAG se encuentra temporalmente suspendido.' });
+      }
+      req.params.id = route.rag_id;
+      return next();
+    } catch (err) {
+      return next(err);
     }
-    if (route.status === 'SUSPENDED') {
-      return res.status(503).json({ error: 'Este nodo RAG se encuentra temporalmente suspendido.' });
-    }
-    req.params.id = route.rag_id;
-    return RagChatController.chat(req, res, next);
-  } catch (err) {
-    return next(err);
-  }
-});
+  },
+  ragTenantQueryLimiter,
+  (req, res, next) => RagChatController.chat(req, res, next)
+);
 
 module.exports = router;

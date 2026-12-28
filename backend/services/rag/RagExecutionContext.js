@@ -58,12 +58,7 @@ class RagExecutionContext {
     const resolveEmb = deps.resolveEmbeddingSpec || defaultResolveEmbeddingSpec;
 
     const dbEngine = rag.db_engine || 'Neo4j';
-    const rawTier =
-      rag.storage_tier ||
-      config.storage_tier ||
-      (config.advanced?.storageTier && config.advanced.storageTier !== 'aura_personal'
-        ? config.advanced.storageTier
-        : null);
+    const rawTier = rag.storage_tier || config.storage_tier || config.advanced?.storageTier || null;
     const storageTier = router.normalizeTier(rawTier, config);
 
     let storeCredentials = null;

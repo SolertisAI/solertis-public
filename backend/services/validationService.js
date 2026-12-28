@@ -107,7 +107,7 @@ const validateCreateRagForm = (form) => {
     // 5. Credentials
     const dbEngine = form.dbEngine || 'Neo4j';
     const storageTier = String(form.storageTier || form.storage_tier || 'byodb').trim().toLowerCase();
-    const isManagedNeo4jTier = dbEngine === 'Neo4j' && (storageTier === 'render_community' || storageTier === 'aura_personal');
+    const isManagedNeo4jTier = dbEngine === 'Neo4j' && storageTier === 'render_community';
 
     if (dbEngine === 'Pinecone') {
         if (!form.pineconeApiKey || typeof form.pineconeApiKey !== 'string' || !form.pineconeApiKey.trim()) {

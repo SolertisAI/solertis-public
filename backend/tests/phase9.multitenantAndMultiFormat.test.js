@@ -2,18 +2,17 @@
 
 /**
  * Suite integral Fase 9:
- * - Arquitectura Multi-Tenant Neo4j (`Neo4jTenantRouter`, `MandatoryRagScopeWrapper`)
+ * - Arquitectura Multi-Tenant Neo4j de 2 Tiers (`render_community` + `byodb`) (`Neo4jTenantRouter`, `MandatoryRagScopeWrapper`)
  * - Cuotas Free Tier + Freno de Mano Global 85% + Waitlist (`CommunityQuotaAndHardCapGuard`)
- * - Heartbeat de 48h para AuraDB Free (`AuraHeartbeatCron`)
- * - BYOK estricto en `render_community` vs. subsidio controlado en `aura_personal` (`ReActInferenceTemplate`)
+ * - Igualdad estricta de credenciales LLM sin subsidio desde `.env` (`ReActInferenceTemplate`)
  * - Subsistema Strategy de Ingesta Multi-Formato y Curación Masiva (`IDocumentFormatStrategy`, `IMassiveCurationStrategy`, `IConceptExtractionStrategy`)
  */
 
 const { Neo4jTenantRouter } = require('../services/rag/Neo4jTenantRouter');
 const { MandatoryRagScopeWrapper } = require('../services/rag/MandatoryRagScopeWrapper');
 const { CommunityQuotaAndHardCapGuard } = require('../services/rag/CommunityQuotaAndHardCapGuard');
-const { AuraHeartbeatCron } = require('../cron/auraHeartbeatCron');
 const { ReActInferenceTemplate } = require('../services/chat/ReActInferenceTemplate');
+const modelCrypto = require('../lib/modelCrypto');
 const {
   multiFormatStrategyRegistry,
   smartMassiveCurationStrategy,
@@ -27,9 +26,7 @@ describe('Phase 9 — Multi-Tenant Neo4j, Quotas/Waitlist & Strategy Multi-Forma
     process.env = { ...origEnv };
   });
 
-  test('Neo4jTenantRouter resuelve aura_personal y render_community en servidor y cachea rutas por slug en Redis', async () => {
-    process.env.AURA_PERSONAL_NEO4J_URI = 'neo4j+s://personal123.databases.neo4j.io';
-    process.env.AURA_PERSONAL_NEO4J_PASSWORD = 'aura-secret-password';
+  test('Neo4jTenantRouter resuelve únicamente los 2 tiers (render_community en servidor y byodb cifrado) y cachea rutas por slug en Redis', async () => {
     process.env.COMMUNITY_NEO4J_URI = 'bolt://solertis-neo4j-community:7687';
     process.env.COMMUNITY_NEO4J_PASSWORD = 'community-secret-password';
 
@@ -45,7 +42,7 @@ describe('Phase 9 — Multi-Tenant Neo4j, Quotas/Waitlist & Strategy Multi-Forma
         data: {
           rag_id: 'ciberseguridad',
           slug: 'ciberseguridad',
-          target_db: 'aura_personal',
+          target_db: 'byodb',
           status: 'ACTIVE',
           size_bytes: 52428800,
           node_count: 1850,
@@ -55,11 +52,25 @@ describe('Phase 9 — Multi-Tenant Neo4j, Quotas/Waitlist & Strategy Multi-Forma
       })),
     };
 
-    const router = new Neo4jTenantRouter({ supabase: mockSupabase, redisCache: mockRedis });
+    const router = new Neo4jTenantRouter({
+      supabase: mockSupabase,
+      redisCache: mockRedis,
+      crypto: { decrypt: (v) => `dec:${v}` },
+    });
 
-    const auraCreds = router.resolveCredentials('Neo4j', {}, { storage_tier: 'aura_personal' });
-    expect(auraCreds.targetDb).toBe('aura_personal');
-    expect(auraCreds.uri).toBe('neo4j+s://personal123.databases.neo4j.io');
+    const byodbCreds = router.resolveCredentials(
+      'Neo4j',
+      {
+        neo4j_uri: 'neo4j+s://creator123.databases.neo4j.io',
+        neo4j_user: 'neo4j',
+        neo4j_password_enc: 'cipher-pass',
+        neo4j_database: 'neo4j',
+      },
+      { storage_tier: 'byodb' }
+    );
+    expect(byodbCreds.targetDb).toBe('byodb');
+    expect(byodbCreds.uri).toBe('neo4j+s://creator123.databases.neo4j.io');
+    expect(byodbCreds.password).toBe('dec:cipher-pass');
 
     const commCreds = router.resolveCredentials('Neo4j', {}, { storage_tier: 'render_community' });
     expect(commCreds.targetDb).toBe('render_community');
@@ -68,7 +79,7 @@ describe('Phase 9 — Multi-Tenant Neo4j, Quotas/Waitlist & Strategy Multi-Forma
     // Primera llamada golpea Supabase RPC y cachea; segunda lee de Redis
     const r1 = await router.resolveRoute('ciberseguridad');
     const r2 = await router.resolveRoute('ciberseguridad');
-    expect(r1.target_db).toBe('aura_personal');
+    expect(r1.target_db).toBe('byodb');
     expect(r2.node_count).toBe(1850);
     expect(mockSupabase.rpc).toHaveBeenCalledTimes(1);
   });
@@ -154,31 +165,7 @@ describe('Phase 9 — Multi-Tenant Neo4j, Quotas/Waitlist & Strategy Multi-Forma
     expect(blockedByUserQuota.code).toBe('USER_FREE_STORAGE_QUOTA_EXCEEDED');
   });
 
-  test('AuraHeartbeatCron ejecuta MERGE (h:Heartbeat {id: 1}) SET h.last_ping = datetime()', async () => {
-    const runSpy = jest.fn().mockResolvedValue({
-      records: [{ get: () => '2026-12-02T22:00:00Z' }],
-    });
-    const closeSpy = jest.fn().mockResolvedValue(undefined);
-
-    const cron = new AuraHeartbeatCron({
-      router: {
-        getAuraPersonalCredentials: () => ({ uri: 'neo4j+s://x.databases.neo4j.io', user: 'neo4j', password: 'p' }),
-      },
-      neo4jHelper: {
-        createConnection: () => ({ driver: {}, session: { run: runSpy } }),
-        closeConnection: closeSpy,
-      },
-      logger: { info: jest.fn(), warn: jest.fn() },
-    });
-
-    const res = await cron.ping();
-    expect(res.ok).toBe(true);
-    expect(runSpy.mock.calls[0][0]).toContain('MERGE (h:Heartbeat {id: 1}) SET h.last_ping = datetime()');
-    expect(closeSpy).toHaveBeenCalledTimes(1);
-  });
-
-  test('ReActInferenceTemplate subsidia DEEPSEEK_API_KEY solo en aura_personal y exige BYOK en render_community', () => {
-    process.env.NODE_ENV = 'production';
+  test('ReActInferenceTemplate jamás lee DEEPSEEK_API_KEY de process.env y trata todos los nodos por igual (api_key_enc del creador o BYOK del consumidor)', () => {
     process.env.DEEPSEEK_API_KEY = 'sk-platform-deepseek-secret';
 
     const tpl = new ReActInferenceTemplate();
@@ -187,19 +174,35 @@ describe('Phase 9 — Multi-Tenant Neo4j, Quotas/Waitlist & Strategy Multi-Forma
       advanced: { inferenceModel: { provider: 'deepseek', model: 'deepseek-chat' } },
     };
 
-    const personalCreds = tpl.resolveModelCredentials(emptyKeyConfig, {}, { storage_tier: 'aura_personal' });
-    expect(personalCreds.apiKey).toBe('sk-platform-deepseek-secret');
+    expect(() =>
+      tpl.resolveModelCredentials(emptyKeyConfig, {}, { storage_tier: 'byodb' })
+    ).toThrow(/BYOK/);
 
     expect(() =>
       tpl.resolveModelCredentials(emptyKeyConfig, {}, { storage_tier: 'render_community' })
     ).toThrow(/BYOK/);
 
+    const sponsoredConfig = {
+      inference_model: 'deepseek-chat',
+      advanced: {
+        inferenceModel: modelCrypto.encryptModelApiKey({
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          apiKey: 'sk-creator-encrypted-key',
+        }),
+      },
+    };
+    const creatorCreds = tpl.resolveModelCredentials(sponsoredConfig, {}, { storage_tier: 'byodb' });
+    expect(creatorCreds.apiKey).toBe('sk-creator-encrypted-key');
+    expect(creatorCreds.isCreatorSponsored).toBe(true);
+
     const withConsumerByok = tpl.resolveModelCredentials(
-      emptyKeyConfig,
+      sponsoredConfig,
       { consumerApiKey: 'sk-user-own-key', consumerModel: 'deepseek-chat', consumerProvider: 'deepseek' },
       { storage_tier: 'render_community' }
     );
     expect(withConsumerByok.apiKey).toBe('sk-user-own-key');
+    expect(withConsumerByok.isCreatorSponsored).toBe(false);
   });
 
   test('Estrategias Multi-Formato (STIX JSON, USLM XML) y SmartMassiveCurationStrategy extraen conceptos determinísticos y detectan duplicados', async () => {

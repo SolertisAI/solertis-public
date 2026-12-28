@@ -340,8 +340,14 @@ beforeAll(() => {
 
 beforeEach(() => {
     const { encrypt: testEncrypt } = require('../lib/crypto');
+    const { encryptModelApiKey } = require('../lib/modelCrypto');
     const validNeo4jPasswordEnc = testEncrypt('test-neo4j-password');
     const validPineconeApiKeyEnc = testEncrypt('test-pinecone-key');
+    const validCreatorInferenceModel = encryptModelApiKey({
+        provider: 'gemini',
+        model: 'Gemini 2.5 Pro',
+        apiKey: 'test-creator-llm-key'
+    });
 
     // Inicializar nodos de prueba en mockDb
     supabase.__mockDb.rag_nodes = [
@@ -359,7 +365,7 @@ beforeEach(() => {
             neo4j_uri: 'bolt://test-neo4j-uri:7687',
             neo4j_user: 'neo4j',
             neo4j_password_enc: validNeo4jPasswordEnc,
-            advanced: { pricingModel: 'free', pricePerCall: 0 }
+            advanced: { pricingModel: 'free', pricePerCall: 0, inferenceModel: validCreatorInferenceModel }
         },
         {
             rag_id: 'rag-paid-1',
@@ -368,15 +374,19 @@ beforeEach(() => {
             neo4j_uri: 'bolt://test-neo4j-uri:7687',
             neo4j_user: 'neo4j',
             neo4j_password_enc: validNeo4jPasswordEnc,
-            advanced: { pricingModel: 'paid', pricePerCall: 2.0 } // 2 USD per query
+            advanced: { pricingModel: 'paid', pricePerCall: 2.0, inferenceModel: validCreatorInferenceModel } // 2 USD per query
         },
         {
             rag_id: 'rag-error-emb',
             inference_model: 'Gemini 2.5 Pro',
             embedding_model: 'error-model',
+            neo4j_uri: 'bolt://test-neo4j-uri:7687',
+            neo4j_user: 'neo4j',
+            neo4j_password_enc: validNeo4jPasswordEnc,
             advanced: {
                 pricingModel: 'free',
                 pricePerCall: 0,
+                inferenceModel: validCreatorInferenceModel,
                 embeddingModel: { model: 'error-model', apiKey: 'error-key' }
             }
         },

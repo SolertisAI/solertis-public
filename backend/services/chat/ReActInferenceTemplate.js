@@ -18,6 +18,7 @@ const { ChatStreamSubject } = require('./ChatStreamSubject');
 const { toolExecutionFacade } = require('./ToolExecutionFacade');
 
 const MAX_REACT_ITERATIONS = 3;
+const USER_DAILY_CHAT_TTL_SECONDS = 26 * 3600;
 
 class ReActInferenceTemplate {
   /**
@@ -26,92 +27,89 @@ class ReActInferenceTemplate {
    * @param {ChatStreamSubject} [options.streamSubject]
    * @param {import('./ToolExecutionFacade').ToolExecutionFacade} [options.toolFacade]
    * @param {object} [options.llmHelper]
+   * @param {object} [options.redisCache]
+   * @param {Function} [options.nowFn]
    */
   constructor(options = {}) {
     this.retrievalStrategy = options.retrievalStrategy || null;
     this.streamSubject = options.streamSubject || new ChatStreamSubject();
     this.toolFacade = options.toolFacade || toolExecutionFacade;
     this.llmHelper = options.llmHelper || LLMHelper;
-    this.metricsCollector = options.metricsCollector || null;
-    this.healthGovernor = options.healthGovernor || null;
+    this.redisCache = options.redisCache || null;
+    this.nowFn = options.nowFn || (() => Date.now());
   }
 
-  _getMetricsCollector() {
-    if (this.metricsCollector) return this.metricsCollector;
-    const { systemMetricsCollector } = require('../monitoring/SystemMetricsCollector');
-    return systemMetricsCollector;
-  }
-
-  _getHealthGovernor() {
-    if (this.healthGovernor) return this.healthGovernor;
-    const { systemHealthGovernor } = require('../monitoring/SystemHealthGovernor');
-    return systemHealthGovernor;
+  _getRedisCache() {
+    if (this.redisCache) return this.redisCache;
+    const { redisCache } = require('../../lib/redisCache');
+    return redisCache;
   }
 
   /**
-   * Freno financiero independiente (`LLM_BUDGET_GUARD`):
-   * Protege el saldo de `DEEPSEEK_API_KEY` en RAGs `aura_personal` rechazando únicamente
-   * consultas sin BYOK con `429 SUBSIDIZED_LLM_DAILY_LIMIT` cuando se excede el tope diario.
+   * Limita las consultas diarias por usuario autenticado sobre un nodo RAG cuando:
+   *   1. La consulta proviene EXCLUSIVAMENTE de la ventana de Chat Web (`entryPoint === 'chat_web'`).
+   *      Jamás limita API Gateway (`/v1`), llamadas con `X-API-Key` (`sk-rag-...`) ni MCP.
+   *   2. Se está consumiendo la API Key cifrada del creador (`llmCreds.isCreatorSponsored === true`, sin BYOK del visitante).
+   *   3. El creador configuró `config.advanced.dailyChatLimitPerUser > 0` en Danger Zone.
+   *   4. El usuario consultante no es el propio creador del nodo (`userId !== rag.creator_id`).
+   *
+   * @returns {Promise<{allowed: boolean, skipped?: boolean, reason?: string, count?: number, limit?: number}>}
    */
-  /**
-   * Consume UNA unidad del presupuesto subsidiado (si aplica: `aura_personal` + llave de plataforma).
-   * @returns {Promise<{allowed: boolean, skipped?: boolean, count?: number, limit?: number}>}
-   */
-  async _consumeSubsidizedBudgetUnit(rag, llmCreds) {
-    if (!llmCreds?.isPlatformSubsidized || !llmCreds.apiKey) {
-      return { allowed: true, skipped: true };
+  async enforceUserDailyChatLimit(rag, config, llmCreds, consumerOpts = {}, opts = {}) {
+    const entryPoint = opts?.ctx?.entryPoint || 'chat_web';
+    if (entryPoint !== 'chat_web') {
+      return { allowed: true, skipped: true, reason: 'non_web_entrypoint' };
     }
 
-    const storageTier = rag?.storage_tier || 'byodb';
-    if (storageTier !== 'aura_personal') {
-      return { allowed: true, skipped: true };
+    if (!llmCreds?.isCreatorSponsored || !llmCreds.apiKey) {
+      return { allowed: true, skipped: true, reason: 'byok_or_agnostic' };
     }
 
-    const collector = this._getMetricsCollector();
-    const budget = await collector.consumeSubsidizedLlmCall();
-
-    if (budget.thresholdCrossed) {
-      try {
-        this._getHealthGovernor().reportLlmBudgetEvent(budget);
-      } catch (_) {
-        // fail-safe
-      }
+    const rawLimit = config?.advanced?.dailyChatLimitPerUser;
+    const parsedLimit = rawLimit === undefined || rawLimit === null || rawLimit === '' ? 0 : Number(rawLimit);
+    const dailyLimit = Number.isInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : 0;
+    if (dailyLimit <= 0) {
+      return { allowed: true, skipped: true, reason: 'unlimited' };
     }
 
-    return budget;
-  }
-
-  async enforceSubsidizedLlmBudget(rag, llmCreds) {
-    const budget = await this._consumeSubsidizedBudgetUnit(rag, llmCreds);
-
-    if (budget.skipped) {
-      return budget;
+    const userId = consumerOpts?.userId || opts?.ctx?.userId || null;
+    if (!userId) {
+      return { allowed: true, skipped: true, reason: 'no_user' };
     }
 
-    if (!budget.allowed) {
+    if (rag?.creator_id && String(userId) === String(rag.creator_id)) {
+      return { allowed: true, skipped: true, reason: 'owner_exempt' };
+    }
+
+    const dateStr = new Date(this.nowFn()).toISOString().slice(0, 10);
+    const ragId = rag?.id || config?.rag_id || 'unknown';
+    const key = `chat:daily_user:${ragId}:${userId}:${dateStr}`;
+
+    let count = 0;
+    try {
+      const redis = this._getRedisCache();
+      count = await redis.incrementWindow(key, USER_DAILY_CHAT_TTL_SECONDS);
+    } catch (_) {
+      // Fail-open ante fallo transitorio de Redis
+      return { allowed: true, skipped: true, reason: 'redis_unavailable' };
+    }
+
+    if (count > dailyLimit) {
       throw Object.assign(
         new Error(
-          'Se alcanzó el límite diario de consultas subsidiadas de la plataforma. ' +
-          'Ingresa tu propia API Key (BYOK) gratuita o personal para continuar consultando este RAG.'
+          `Has alcanzado el límite de ${dailyLimit} consulta(s) diaria(s) gratuitas en el chat de este nodo RAG. ` +
+          'Ingresa tu propia API Key (BYOK) para seguir consultando hoy o vuelve mañana.'
         ),
         {
           statusCode: 429,
-          code: 'SUBSIDIZED_LLM_DAILY_LIMIT',
-          dailyLimit: budget.limit,
-          currentCount: budget.count,
+          code: 'USER_DAILY_CHAT_LIMIT_EXCEEDED',
+          dailyLimit,
+          currentCount: count,
         }
       );
     }
 
-    return budget;
-  }
-
-  /**
-   * Respuesta degradada no-vacía ante agotamiento de cupo a mitad del bucle ReAct.
-   */
-  _degradedBudgetAnswer() {
-    return 'Alcanzamos el límite diario de consultas subsidiadas de la plataforma durante esta consulta. ' +
-      'Puedes continuar configurando tu propia API Key (BYOK) o reintentando más tarde.';
+    return { allowed: true, count, limit: dailyLimit };
   }
 
   /**
@@ -126,7 +124,7 @@ class ReActInferenceTemplate {
    */
   async executeInference(rag, config, message, consumerOpts = {}, opts = {}) {
     const llmCreds = this.resolveModelCredentials(config, consumerOpts, rag);
-    await this.enforceSubsidizedLlmBudget(rag, llmCreds);
+    await this.enforceUserDailyChatLimit(rag, config, llmCreds, consumerOpts, opts);
     const { skillsContext, tools } = await this.loadCapabilities(rag.id);
     let retrievalMeta = null;
     const contextNodes = await this.retrieveContext(rag, config, message, llmCreds, {
@@ -187,15 +185,16 @@ class ReActInferenceTemplate {
   }
 
   /**
-   * Paso 1: Resuelve las credenciales LLM:
-   * - En RAGs oficiales (`storage_tier === 'aura_personal'`) permite subsidiar con `DEEPSEEK_API_KEY` de plataforma.
-   * - En RAGs comunitarios gratuitos (`render_community`) o agnósticos exige BYOK del creador (`api_key_enc`) o del consumidor (`consumerApiKey`).
+   * Paso 1: Resuelve las credenciales LLM de forma uniforme para TODOS los nodos RAG
+   * (cero lecturas de `process.env`):
+   *   1. Nodo Agnóstico -> exige credenciales BYOK del consumidor.
+   *   2. Consumidor aporta `consumerApiKey` al vuelo (BYOK) -> usa la llave del consumidor (`isCreatorSponsored: false`).
+   *   3. Creador guardó su `api_key_enc` cifrada en `config.advanced.inferenceModel` -> usa `creatorApiKey` (`isCreatorSponsored: true`).
+   *   4. Sin credenciales -> lanza `400 BYOK_CREDENTIALS_REQUIRED`.
    */
-  resolveModelCredentials(config, consumerOpts = {}, rag = null) {
+  resolveModelCredentials(config, consumerOpts = {}, _rag = null) {
     const configuredInfModel = config.advanced?.inferenceModel?.model || config.inference_model;
     const configuredInfProvider = config.advanced?.inferenceModel?.provider;
-    // Seguridad: solo confiar en rag.storage_tier (columna inmutable de rag_nodes), jamás en config.advanced.storageTier
-    const storageTier = rag?.storage_tier || 'byodb';
     const isAgnostic =
       configuredInfModel === 'Agnostic' ||
       configuredInfModel === 'agnostic' ||
@@ -214,7 +213,18 @@ class ReActInferenceTemplate {
         apiKey: consumerApiKey,
         provider: consumerProvider,
         temperature: 0.3,
-        isPlatformSubsidized: false,
+        isCreatorSponsored: false,
+      };
+    }
+
+    // Si el consumidor aporta su propia llave BYOK al vuelo, usarla siempre (no consume tokens del creador)
+    if (consumerOpts?.consumerApiKey) {
+      return {
+        model: consumerOpts.consumerModel || configuredInfModel,
+        apiKey: consumerOpts.consumerApiKey,
+        provider: consumerOpts.consumerProvider || configuredInfProvider || 'deepseek',
+        temperature: 0.3,
+        isCreatorSponsored: false,
       };
     }
 
@@ -225,29 +235,7 @@ class ReActInferenceTemplate {
         apiKey: creatorApiKey,
         provider: configuredInfProvider || 'deepseek',
         temperature: config.advanced?.inferenceModel?.temperature ?? 0.3,
-        isPlatformSubsidized: false,
-      };
-    }
-
-    // Si el consumidor aporta su propia llave al vuelo, usarla siempre
-    if (consumerOpts?.consumerApiKey) {
-      return {
-        model: consumerOpts.consumerModel || configuredInfModel,
-        apiKey: consumerOpts.consumerApiKey,
-        provider: consumerOpts.consumerProvider || configuredInfProvider || 'deepseek',
-        temperature: 0.3,
-        isPlatformSubsidized: false,
-      };
-    }
-
-    // Solo la capa oficial (aura_personal) o entorno de pruebas usa la llave de plataforma
-    if (storageTier === 'aura_personal' || process.env.NODE_ENV === 'test') {
-      return {
-        model: configuredInfModel,
-        apiKey: process.env.DEEPSEEK_API_KEY || '',
-        provider: configuredInfProvider || 'deepseek',
-        temperature: config.advanced?.inferenceModel?.temperature ?? 0.3,
-        isPlatformSubsidized: storageTier === 'aura_personal',
+        isCreatorSponsored: true,
       };
     }
 
@@ -331,22 +319,6 @@ class ReActInferenceTemplate {
       if (opts.signal?.aborted) break;
       reactIterations = iter + 1;
 
-      // Fase 1.2: descontar 1 unidad por cada iteración adicional (iter > 0).
-      if (iter > 0) {
-        const extraBudget = await this._consumeSubsidizedBudgetUnit(rag, llmCreds);
-        if (!extraBudget.allowed) {
-          return {
-            finalAnswer: this._degradedBudgetAnswer(),
-            reactIterations,
-            toolCallsHistory,
-            promptTokens,
-            completionTokens,
-            totalTokens,
-            budgetDegraded: true,
-          };
-        }
-      }
-
       const result = await this.llmHelper.deepseekChatWithTools(
         systemPrompt,
         messages,
@@ -396,20 +368,6 @@ class ReActInferenceTemplate {
       }
 
       if (iter === MAX_REACT_ITERATIONS - 1) {
-        // Fase 1.2: descontar 1 unidad para la llamada final forzada.
-        const finalBudget = await this._consumeSubsidizedBudgetUnit(rag, llmCreds);
-        if (!finalBudget.allowed) {
-          return {
-            finalAnswer: this._degradedBudgetAnswer(),
-            reactIterations,
-            toolCallsHistory,
-            promptTokens,
-            completionTokens,
-            totalTokens,
-            budgetDegraded: true,
-          };
-        }
-
         const finalResult = await this.llmHelper.deepseekChatWithTools(
           systemPrompt + '\n\nResponde con la información que tienes, sin usar herramientas adicionales.',
           messages,

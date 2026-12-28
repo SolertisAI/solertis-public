@@ -484,6 +484,12 @@ export function DataCardTab({
     });
   }, [advancedConfigMutation]);
 
+  const handleUpdateDailyChatLimit = useCallback((limit: number) => {
+    advancedConfigMutation.mutate({
+      dailyChatLimitPerUser: limit,
+    });
+  }, [advancedConfigMutation]);
+
   const handleAddEvalModel = async (data: { provider: string; modelName: string; apiKey: string }) => {
     try {
       setIsUpdatingEvalModels(true);
@@ -639,6 +645,9 @@ export function DataCardTab({
               cypherInstructions={rag.cypherInstructions || ""}
               isUpdatingCypher={advancedConfigMutation.isPending}
               onSaveCypher={handleUpdateCypher}
+              dailyChatLimitPerUser={rag.dailyChatLimitPerUser ?? 0}
+              isUpdatingChatLimit={advancedConfigMutation.isPending}
+              onSaveChatLimit={handleUpdateDailyChatLimit}
               pruningSuggestions={rag.pruningSuggestions}
               isApplyingPruning={isApplyingPruning}
               onApplyPruning={handleApplyPruning}

@@ -8,7 +8,7 @@
  *   3. Impone timeout estricto de transacción (`defaultTimeoutMs = 12000`, techo `15000` ms)
  *      para cortar consultas mal formadas o costosas antes de degradar la instancia compartida.
  *   4. Crea de forma idempotente los índices de propiedad sobre `rag_id` (`:Dato`, `:Fuente`, `:Concepto`)
- *      evitando *full node scans* en entornos multi-tenant (`aura_personal` y `render_community`).
+ *      evitando *full node scans* en entornos multi-tenant (`render_community` y `byodb` compartidos).
  */
 
 const neo4j = require('neo4j-driver');
@@ -80,7 +80,7 @@ class MandatoryRagScopeWrapper {
    * Ejecuta una consulta Cypher parametrizada inyectando forzosamente `{ ragId, rag_id }`
    * y aplicando timeout de transacción (`<= 15s`).
    *
-   * @param {string|object} targetDbOrCreds - `'aura_personal' | 'render_community'` o `{ uri, user, password }`
+   * @param {string|object} targetDbOrCreds - `'render_community'` o `{ uri, user, password }`
    * @param {string} ragId
    * @param {string} cypher
    * @param {object} [params={}]
@@ -100,9 +100,7 @@ class MandatoryRagScopeWrapper {
 
     const creds =
       typeof targetDbOrCreds === 'string'
-        ? targetDbOrCreds === 'aura_personal'
-          ? this.router.getAuraPersonalCredentials()
-          : this.router.getRenderCommunityCredentials()
+        ? this.router.getRenderCommunityCredentials()
         : targetDbOrCreds;
 
     // Sobrescribir cualquier intento de inyectar un ragId distinto en params
@@ -137,9 +135,7 @@ class MandatoryRagScopeWrapper {
   async ensureTenantIndexes(targetDbOrCreds) {
     const creds =
       typeof targetDbOrCreds === 'string'
-        ? targetDbOrCreds === 'aura_personal'
-          ? this.router.getAuraPersonalCredentials()
-          : this.router.getRenderCommunityCredentials()
+        ? this.router.getRenderCommunityCredentials()
         : targetDbOrCreds;
 
     const cacheKey = `${creds.uri}:${creds.database || ''}`;

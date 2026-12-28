@@ -359,7 +359,7 @@ class ControlConsultarChatRAG {
 
       const inferenceOpts = {
         ctx: {
-          entryPoint: 'chat_web',
+          entryPoint: authCtx.entryPoint === 'api' ? 'api_key' : 'chat_web',
           userId: callerUserId || null,
           sessionId: sessionId || undefined,
         },

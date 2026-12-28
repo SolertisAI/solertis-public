@@ -23,10 +23,10 @@ describe('RagExecutionContext (Fase 1 — Contrato Único)', () => {
     },
     buildCredentials: jest.fn().mockReturnValue({
       uri: 'neo4j+s://aura.databases.neo4j.io',
-      user: 'aura',
+      user: 'neo4j',
       password: 'secret',
-      database: 'aura',
-      targetDb: 'aura_personal',
+      database: 'neo4j',
+      targetDb: 'byodb',
     }),
   });
 
@@ -37,7 +37,7 @@ describe('RagExecutionContext (Fase 1 — Contrato Único)', () => {
   });
 
   test('load(uuid) ejecuta fast-path paralelo (1 RTT) con Promise.all y retorna objeto congelado', async () => {
-    const rag = { id: sampleUuid, slug: 'mi-rag', db_engine: 'Neo4j', storage_tier: 'aura_personal', top_k: 6 };
+    const rag = { id: sampleUuid, slug: 'mi-rag', db_engine: 'Neo4j', storage_tier: 'render_community', top_k: 6 };
     const config = {
       rag_id: sampleUuid,
       embedding_model: 'Xenova/multilingual-e5-small',
@@ -51,7 +51,7 @@ describe('RagExecutionContext (Fase 1 — Contrato Único)', () => {
     expect(deps.ragConfigRepository.findByRagId).toHaveBeenCalledWith(sampleUuid);
     expect(deps.buildCredentials).toHaveBeenCalledWith('Neo4j', config, rag);
     expect(ctx.ragId).toBe(sampleUuid);
-    expect(ctx.storageTier).toBe('aura_personal');
+    expect(ctx.storageTier).toBe('render_community');
     expect(ctx.embedding).toMatchObject({
       provider: 'edge-ai',
       model: 'Xenova/multilingual-e5-small',
@@ -66,7 +66,7 @@ describe('RagExecutionContext (Fase 1 — Contrato Único)', () => {
 
   test('load(slug) resuelve primero rag por slug y luego consulta rag_configs con rag.id canónico', async () => {
     const callOrder = [];
-    const rag = { id: 'rag-canon-id', slug: 'ciberseguridad', db_engine: 'Neo4j', storage_tier: 'aura_personal', top_k: 6 };
+    const rag = { id: 'rag-canon-id', slug: 'ciberseguridad', db_engine: 'Neo4j', storage_tier: 'byodb', top_k: 6 };
     const config = {
       rag_id: 'rag-canon-id',
       embedding_model: 'Xenova/multilingual-e5-small',
@@ -86,18 +86,19 @@ describe('RagExecutionContext (Fase 1 — Contrato Único)', () => {
           return config;
         }),
       },
-      buildCredentials: jest.fn().mockReturnValue({ uri: 'neo4j+s://aura', targetDb: 'aura_personal' }),
+      buildCredentials: jest.fn().mockReturnValue({ uri: 'neo4j+s://aura', targetDb: 'byodb' }),
     };
 
     const ctx = await RagExecutionContext.load('ciberseguridad', deps);
 
     expect(callOrder).toEqual(['node:ciberseguridad', 'config:rag-canon-id']);
     expect(ctx.ragId).toBe('rag-canon-id');
+    expect(ctx.storageTier).toBe('byodb');
     expect(ctx.embedding.provider).toBe('edge-ai');
   });
 
   test('fromLoaded(rag, config) es puro (0 queries a BD) e inmutable', () => {
-    const rag = { id: 'inteligencia-militar', db_engine: 'Neo4j', storage_tier: 'aura_personal', top_k: 6 };
+    const rag = { id: 'inteligencia-militar', db_engine: 'Neo4j', storage_tier: 'byodb', top_k: 6 };
     const config = {
       rag_id: 'inteligencia-militar',
       embedding_model: 'Xenova/multilingual-e5-small',

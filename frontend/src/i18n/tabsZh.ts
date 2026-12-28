@@ -354,6 +354,13 @@ const tabsZh = {
   "tabs.dangerZone.topK.save": "保存",
   "tabs.dangerZone.topK.saving": "保存中...",
 
+  // Danger Zone — Daily Chat Limit per User
+  "tabs.dangerZone.chatLimit.title": "每位用户的每日网页聊天查询上限",
+  "tabs.dangerZone.chatLimit.description": "在您资助此节点的推理模型时保护您的 Token（0 = 无限制）。仅限制网页聊天窗口，不影响 API Gateway 或使用自有 API Key (BYOK) 的用户。",
+  "tabs.dangerZone.chatLimit.unlimitedHint": "0 = 无限制",
+  "tabs.dangerZone.chatLimit.save": "保存",
+  "tabs.dangerZone.chatLimit.saving": "保存中...",
+
   // Danger Zone — Evaluation Models
   "tabs.dangerZone.eval.title": "评估模型",
   "tabs.dangerZone.eval.description": "配置将用于评估此 RAG 响应质量的模型。",

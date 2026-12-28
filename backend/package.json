@@ -10,7 +10,6 @@
     "start": "node index.js",
     "dev": "node --watch index.js",
     "seed": "node data/seed.js",
-    "aura:heartbeat": "node scripts/aura_heartbeat_ping.js",
     "test": "jest --testEnvironment=node --detectOpenHandles",
     "test:coverage": "jest --coverage --testEnvironment=node --detectOpenHandles"
   },

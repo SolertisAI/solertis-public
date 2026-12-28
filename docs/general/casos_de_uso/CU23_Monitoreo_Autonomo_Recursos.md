@@ -14,7 +14,7 @@ relacionado con
 Este documento especifica el **Caso de Uso 23 (Monitoreo Autónomo de Salud y Métricas del Sistema)** y su caso de uso de extensión **`<< extend >>` CU24 (Gestión Autónoma de Recursos y Autoprotección $0)**, sincronizados 1 a 1 con la implementación real en `prototipo/backend/services/monitoring/` y `.github/workflows/uptime-watchdog.yml`.
 
 > **Característica clave de iniciación (Cron / Proceso Autónomo):**
-> **`CU23` NO es instanciado por ningún actor humano.** Se ejecuta de forma continua mediante temporizadores internos no bloqueantes (`.unref()`) en Node.js 22 y un cron externo en GitHub Actions. Cuando las métricas superan los umbrales de seguridad (`ELEVATED` / `CRITICAL`), aparecen eventos en `dead_letter`, falla `AuraHeartbeatCron` o se alcanza el tope diario subsidiado de `DEEPSEEK_API_KEY`, el sistema dispara automáticamente su extensión **`CU24`** sin intervención humana ni costos adicionales ($0).
+> **`CU23` NO es instanciado por ningún actor humano.** Se ejecuta de forma continua mediante temporizadores internos no bloqueantes (`.unref()`) en Node.js 22 y un cron externo en GitHub Actions (`uptime-watchdog.yml`). Cuando las métricas superan los umbrales de seguridad (`ELEVATED` / `CRITICAL`) o aparecen eventos en `dead_letter`, el sistema dispara automáticamente su extensión **`CU24`** sin intervención humana ni costos adicionales ($0).
 
 ---
 
@@ -24,7 +24,7 @@ Este documento especifica el **Caso de Uso 23 (Monitoreo Autónomo de Salud y M�
 | :--- | :--- |
 | **Identificador** | `CU23` (y extensión `<< extend >>` `CU24`) |
 | **Nombre** | Monitoreo Autónomo de Salud (`CU23`) y Gestión Autónoma de Recursos $0 (`CU24`) |
-| **Objetivo** | Supervisar de forma continua la memoria RSS (`512 MB`), latencia del Event Loop (`p95`), tasa de errores HTTP `5xx`/`429`, colas de BD (`job_queue`, outboxes), consumo diario subsidiado de LLM y salud de Neo4j; activando automáticamente políticas reversibles de autoprotección (`CU24`) y alertas push deduplicadas ante degradación sin intervención humana ni costo adicional (`$0`). |
+| **Objetivo** | Supervisar de forma continua la memoria RSS (`512 MB`), latencia del Event Loop (`p95`), tasa de errores HTTP `5xx`/`429`, colas de BD (`job_queue`, outboxes) y conectividad Redis; activando automáticamente políticas reversibles de autoprotección (`CU24`) y alertas push deduplicadas ante degradación sin intervención humana ni costo adicional (`$0`). |
 | **Actores** | - **Sistema Autónomo** (`[CU_Actor_06_Sistema_Autonomo](CU_Actor_06_Sistema_Autonomo.md)`): temporizadores Node.js 22, crons y `SystemHealthGovernor`.<br>- **Administrador** (`[CU_Actor_04_Administrador](CU_Actor_04_Administrador.md)`): actor secundario de observabilidad y override manual (`/api/admin/watchdog*` con JWT + MFA `aal2`). |
 | **Precondiciones** | 1. Servidor `backend/index.js` activo fuera de `NODE_ENV=test` con `systemHealthGovernor.start()`.<br>2. Para endpoints administrativos `/api/admin/watchdog*`: JWT válido + rol en `admin_roles` + MFA TOTP `aal2`. |
 | **Postcondiciones** | - En estado `NORMAL`: el sistema reporta salud sin degradar lecturas ni ingesta.<br>- En `ELEVATED` / `CRITICAL` (`CU24`): las medidas de contención quedan activas, auditadas en `public.audit_logs` (`SYSTEM_GOVERNOR_TRANSITION`), notificadas por Telegram/Webhook (cooldown 15 min) y se revierten automáticamente tras 5 min continuos bajo umbral. |
@@ -38,8 +38,6 @@ Este documento especifica el **Caso de Uso 23 (Monitoreo Autónomo de Salud y M�
 | **Endpoint Admin** | `POST /api/admin/watchdog/override` | JWT + `admin_roles` + MFA `aal2` | Body `{ state, reason }` → fuerza transición manual y audita en `audit_logs` |
 | **Endpoint Admin** | `POST /api/admin/watchdog/test-alert` | JWT + `admin_roles` + MFA `aal2` | Dispara alerta de prueba vía `AlertDispatcher.sendTestAlert()` |
 | **Cron Externo** | `.github/workflows/uptime-watchdog.yml` | Cada **60 min** (`0 * * * *` = `720–744 min/mes`, deuda **`DT20`**) | `curl` a `/health` con 1 retry a los 20 s; alerta a Telegram si falla |
-| **Cron Externo** | `.github/workflows/aura-heartbeat.yml` | Cada **24h** | Keep-alive externo de instancias Neo4j Aura |
-| **Cron Interno** | `AuraHeartbeatCron` | Cada **36h** | Keep-alive interno de conexiones Neo4j Aura (`auraHeartbeatCron.lastStatus`) |
 | **Worker Interno** | `OrphanUploadJanitor` | Cada **10 min** (`setInterval .unref()`) | Limpia fuentes `data_sources` huérfanas en `'uploading'` (`> 15 min`, `SWEEP_LIMIT = 100`) vía `cleanup_uploading_source` |
 | **Gobernador** | `SystemHealthGovernor` | Evaluado cada **15s / 60s** · histéresis **5 min** | Orquesta `NormalState`, `ElevatedState` y `CriticalState` + liberación ONNX (`Xenova/multilingual-e5-small`, **`384d`**) |
 
@@ -51,12 +49,10 @@ Este documento especifica el **Caso de Uso 23 (Monitoreo Autónomo de Salud y M�
 | :--- | :--- | :--- | :--- |
 | **Sensores rápidos en memoria** (`SystemMetricsCollector.sampleFastMetrics`) | **Cada 15 segundos** (`15.000 ms`) | `setInterval(...).unref()` en Node.js 22 | `< 1 ms` CPU · `$0` (APIs nativas: `process.memoryUsage()`, `perf_hooks.monitorEventLoopDelay({ resolution: 20 })`) |
 | **Middleware de tráfico HTTP/SSE** (`createTrafficMiddleware`) | **En cada request HTTP / stream SSE** | Middleware Express en `backend/index.js` | `< 0.05 ms` por request · O(1) en memoria (ventana móvil de `60s` para `5xx` y `429`) |
-| **Sensores de colas DB y dependencias** (`sampleQueueAndDependencyMetrics`) | **Cada 60 segundos** (`60.000 ms`) | `setInterval(...).unref()` en Node.js 22 | **1 RPC única `get_queue_health_counts()`** (consolida los 6 conteos `HEAD` sin `SELECT *`, con fallback `HEAD` para tests) + caché en memoria `5–10 min` para `getSubsidizedLlmUsage()` + estado Redis + `auraHeartbeatCron.lastStatus` |
-| **Freno financiero LLM (`LLM_BUDGET_GUARD`)** (`ReActInferenceTemplate.enforceSubsidizedLlmBudget`) | **Al inicio de `executeInference()` y por cada iteración ReAct** en RAGs `aura_personal` sin BYOK | Invocación previa y en cada vuelta (`iter > 0` y cierre) del bucle ReAct | 1 comando atómico `incrementWindow` en Redis (`TTL 26h`) por llamada LLM subsidiada (cierre degradado controlado si se agota tras usar herramientas) |
+| **Sensores de colas DB y dependencias** (`sampleQueueAndDependencyMetrics`) | **Cada 60 segundos** (`60.000 ms`) | `setInterval(...).unref()` en Node.js 22 | **1 RPC única `get_queue_health_counts()`** (consolida los 6 conteos `HEAD` sin `SELECT *`, con fallback `HEAD` para tests) + estado Redis |
 | **Evaluación de Histéresis de Recuperación** (`SystemHealthGovernor.evaluate`) | **Evaluada cada 15s / 60s** · requiere **5 minutos continuos** (`300.000 ms`) bajo umbral | Máquina de Estados GoF (`ElevatedState` / `CriticalState`) | Evita efecto *ping-pong* al bajar de `CRITICAL → ELEVATED/NORMAL` |
 | **Deduplicación / Cooldown Anti-Spam de Alertas** (`AlertDispatcher`) | **Máximo 1 alerta cada 15 minutos** (`ALERT_COOLDOWN_MS=900000`) por clave de incidente | `Map<incidentKey, timestampMs>` en memoria | Impide tormentas de mensajes en Telegram/Webhook; transiciones distintas tienen claves distintas |
 | **Dead-Man's Switch Externo** (`.github/workflows/uptime-watchdog.yml`) | **Cada 60 minutos** (`0 * * * *` = `720 min/mes` < `2,000 min/mes` Free en repo privado; deuda ligera **`DT20`**) + `workflow_dispatch` | Cron en GitHub Actions | `curl -fsS --max-time 10 https://api.solertis.dev/health` con **1 retry a los 20s** si falla |
-| **Keep-Alive Neo4j Aura** (`aura-heartbeat.yml` / `AuraHeartbeatCron`) | **24h** (GitHub Actions) / **36h** (`AuraHeartbeatCron` interno) | Cron externo + timer Node.js | Evita hibernación de instancias AuraDB Free; reporta `auraHeartbeatCron.lastStatus` |
 | **Limpieza de Subidas Huérfanas** (`OrphanUploadJanitor`) | **Cada 10 minutos** (`600.000 ms`) | `setInterval(...).unref()` en `index.js` | Barre hasta `100` `data_sources` en `'uploading'` > `15 min` vía RPC `cleanup_uploading_source` |
 
 ---

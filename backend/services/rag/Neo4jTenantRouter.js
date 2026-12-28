@@ -2,14 +2,14 @@
 
 /**
  * @file Neo4jTenantRouter.js
- * @description Gestor de Ruteo Multi-Tenant y Pool de Conexiones Neo4j (2 Capas + BYODB):
- *   1. `aura_personal`: Neo4j AuraDB Free personal para los RAGs oficiales de lanzamiento.
- *   2. `render_community`: Neo4j Community Edition auto-hospedado en Render Private Service + Disk.
- *   3. `byodb`: Instancia Neo4j / Pinecone propia aportada por el creador del RAG.
+ * @description Gestor de Ruteo Multi-Tenant y Pool de Conexiones Neo4j (2 Tiers):
+ *   1. `render_community`: Neo4j Community Edition auto-hospedado en red privada / VPS.
+ *   2. `byodb`: Instancia Neo4j / Pinecone externa propia aportada por el creador del RAG
+ *      con credenciales cifradas en `rag_configs`.
  *
  * Seguridad:
- *   - Las credenciales de `aura_personal` y `render_community` se resuelven exclusivamente
- *     en el servidor (variables de entorno) y JAMÁS se persisten ni exponen en `rag_configs`.
+ *   - Las credenciales de `render_community` se resuelven exclusivamente en el servidor
+ *     (variables de entorno) y JAMÁS se persisten ni exponen en `rag_configs`.
  *   - Mantiene caché de ruteo en Upstash Redis (`rag:route:<slugOrId>`, TTL 5 min):
  *     `slug -> { rag_id, slug, target_db, status, size_bytes, node_count, visibility, creator_id }`.
  */
@@ -23,7 +23,7 @@ const defaultLogger = require('../../lib/logger');
 const ROUTE_CACHE_PREFIX = 'rag:route:';
 const ROUTE_CACHE_TTL_SECONDS = 300; // 5 minutos
 
-const VALID_TIERS = new Set(['aura_personal', 'render_community', 'byodb']);
+const VALID_TIERS = new Set(['render_community', 'byodb']);
 
 class Neo4jTenantRouter {
   /**
@@ -51,30 +51,7 @@ class Neo4jTenantRouter {
   }
 
   /**
-   * Obtiene credenciales servidor de la Capa 1 (`aura_personal`).
-   */
-  getAuraPersonalCredentials() {
-    const uri = process.env.AURA_PERSONAL_NEO4J_URI || process.env.NEO4J_URI || '';
-    const user = process.env.AURA_PERSONAL_NEO4J_USER || process.env.NEO4J_USER || 'neo4j';
-    const password = process.env.AURA_PERSONAL_NEO4J_PASSWORD || process.env.NEO4J_PASSWORD || '';
-    const database =
-      process.env.AURA_PERSONAL_NEO4J_DATABASE ||
-      process.env.NEO4J_DATABASE ||
-      this.neo4jHelper.getDbName(uri) ||
-      'neo4j';
-
-    if (!uri || !password) {
-      const err = new Error('La capa aura_personal no tiene credenciales Neo4j configuradas en el servidor.');
-      err.statusCode = 503;
-      err.code = 'AURA_PERSONAL_NOT_CONFIGURED';
-      throw err;
-    }
-
-    return { uri, user, password, database, targetDb: 'aura_personal' };
-  }
-
-  /**
-   * Obtiene credenciales servidor de la Capa 2 (`render_community`).
+   * Obtiene credenciales servidor de la Capa Comunitaria (`render_community`).
    */
   getRenderCommunityCredentials() {
     const uri = process.env.COMMUNITY_NEO4J_URI || '';
@@ -114,17 +91,8 @@ class Neo4jTenantRouter {
       };
     }
 
-    // Seguridad: jamás permitir escalación a 'aura_personal' desde config.advanced (JSONB mutable por usuario)
-    const rawTier = rag?.storage_tier || config?.storage_tier || (
-      config?.advanced?.storageTier && config.advanced.storageTier !== 'aura_personal'
-        ? config.advanced.storageTier
-        : null
-    );
+    const rawTier = rag?.storage_tier || config?.storage_tier || config?.advanced?.storageTier || null;
     const tier = this.normalizeTier(rawTier, config);
-
-    if (tier === 'aura_personal') {
-      return this.getAuraPersonalCredentials();
-    }
 
     if (tier === 'render_community') {
       return this.getRenderCommunityCredentials();
@@ -159,14 +127,16 @@ class Neo4jTenantRouter {
    * Abre una sesión sobre el pool compartido de drivers (`driverCache`) para un `targetDb` o credenciales.
    */
   openPooledConnection(targetDbOrCreds) {
-    const creds =
-      typeof targetDbOrCreds === 'string'
-        ? targetDbOrCreds === 'aura_personal'
-          ? this.getAuraPersonalCredentials()
-          : this.getRenderCommunityCredentials()
-        : targetDbOrCreds;
+    if (typeof targetDbOrCreds === 'string') {
+      if (targetDbOrCreds !== 'render_community') {
+        const err = new Error(`Tier de conexión gestionada no soportado: ${targetDbOrCreds}`);
+        err.statusCode = 400;
+        throw err;
+      }
+      return this.neo4jHelper.createConnection(this.getRenderCommunityCredentials());
+    }
 
-    return this.neo4jHelper.createConnection(creds);
+    return this.neo4jHelper.createConnection(targetDbOrCreds);
   }
 
   /**
