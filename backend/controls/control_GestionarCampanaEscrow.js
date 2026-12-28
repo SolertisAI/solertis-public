@@ -37,6 +37,7 @@ const {
     LockCampaignFundsCommand,
     SettleCampaignCommand,
 } = require('../services/campaign/EscrowCommands');
+const catalogReadCacheProxy = require('../proxies/CatalogReadCacheProxy');
 
 // Límite de reintentos de la Rama 2 antes de dejar envejecer la campaña hacia Rama 3.
 const MAX_REEVAL_RETRIES = 2;
@@ -191,6 +192,7 @@ class ControlGestionarCampanaEscrow {
             });
         }
 
+        await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
         return updatedCampaign;
     }
 
@@ -268,6 +270,8 @@ class ControlGestionarCampanaEscrow {
             refund,
             totalAllocated,
         });
+
+        await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
 
         return {
             campaignId,
@@ -358,6 +362,10 @@ class ControlGestionarCampanaEscrow {
                 });
                 retriedEvaluating += 1;
             }
+        }
+
+        if (transitionedToEvaluating > 0) {
+            await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
         }
 
         if (transitionedToEvaluating > 0 || retriedEvaluating > 0 || forceSettled > 0) {

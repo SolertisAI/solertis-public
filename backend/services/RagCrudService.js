@@ -367,96 +367,26 @@ const _createRagLegacy = async (ragData, configData, creator_id, db = supabase) 
     return { ragNode, ragConfig };
 };
 
-/**
- * Obtiene todos los RAGs públicos + los privados del creador autenticado.
- * @param {string|null} requestingUserId
- * @returns {Promise<object[]>}
- */
-const getPublicRags = async (requestingUserId = null) => {
-    const FIELDS = `
-        id, slug, title, short_description, long_description, structured_description, category, status, visibility,
-        tags, stars, forks, db_engine, storage_tier, license, pricing_model, price_per_call, size_bytes, node_count,
-        dimensions, top_k, is_competition, competition_prize,
-        reward_pool_cents, created_at, updated_at, creator_id, parent_rag_id, accuracy, recall,
-        entities, limitations,
-        creator:users!creator_id (id, username, avatar_style, avatar_seed, avatar_url),
-        config:rag_configs (id, inference_model, embedding_model, advanced, privacy_mode),
-        dataSources:data_sources (${DATA_SOURCE_PUBLIC_FIELDS}),
-        tools:tools (id, name, description, mcp_url, status)
-    `;
-
-    const { data: publicRags, error: publicError } = await supabase
-        .from('rag_nodes')
-        .select(FIELDS)
-        .eq('visibility', 'public')
-        .order('created_at', { ascending: false });
-
-    if (publicError) throw publicError;
-
-    let allRags = publicRags || [];
-
-    if (requestingUserId) {
-        const { data: privateRags, error: privateError } = await supabase
-            .from('rag_nodes')
-            .select(FIELDS)
-            .eq('creator_id', requestingUserId)
-            .eq('visibility', 'private')
-            .order('created_at', { ascending: false });
-
-        if (!privateError && privateRags && privateRags.length > 0) {
-            const existingIds = new Set(allRags.map(r => r.id));
-            allRags = [...allRags, ...privateRags.filter(r => !existingIds.has(r.id))];
-        }
-    }
-
-    const forksMap = await buildForksMap(allRags.map(r => r.id));
-
-    const ragIds = allRags.map(r => r.id);
-    const [{ data: allEvalResults }, { data: activeCampaigns }, { data: allCommunityMcpAssocs }] = await Promise.all([
-        supabase
-            .from('rag_evaluation_results')
-            .select('id, resource_id, evaluation_model_id, provider, model_name, faithfulness, answer_relevance, context_precision, context_recall, delta_q, total_test_cases, evaluated_at')
-            .in('resource_id', ragIds)
-            .order('evaluated_at', { ascending: false }),
-        supabase
-            .from('campaigns')
-            .select('id, rag_id, start_date, end_date, prize_pool, locked_pool, status')
-            .in('rag_id', ragIds)
-            .order('created_at', { ascending: false }),
-        supabase
-            .from('rag_mcp_tools')
-            .select('rag_id, is_active, mcp_nodes(id, title, description, tool_name, tool_description, price_per_call_cents, creator_username, is_verified, runtime)')
-            .in('rag_id', ragIds)
-            .eq('is_active', true)
-    ]);
-
-    const evalMap = {};
-    if (allEvalResults) {
-        allEvalResults.forEach(r => {
-            if (!evalMap[r.resource_id]) evalMap[r.resource_id] = [];
-            evalMap[r.resource_id].push(r);
-        });
-    }
-
+const pickCampaignMap = (campaigns) => {
     const campaignMap = {};
-    if (activeCampaigns) {
-        activeCampaigns.forEach(c => {
-            campaignMap[c.rag_id] = c;
+    if (Array.isArray(campaigns)) {
+        campaigns.forEach((c) => {
+            if (!campaignMap[c.rag_id]) {
+                campaignMap[c.rag_id] = c;
+            } else if (c.status === 'active' && campaignMap[c.rag_id].status !== 'active') {
+                campaignMap[c.rag_id] = c;
+            }
         });
     }
+    return campaignMap;
+};
 
-    const mcpMap = {};
-    if (allCommunityMcpAssocs) {
-        allCommunityMcpAssocs.forEach(assoc => {
-            if (!assoc?.mcp_nodes) return;
-            if (!mcpMap[assoc.rag_id]) mcpMap[assoc.rag_id] = [];
-            mcpMap[assoc.rag_id].push(assoc.mcp_nodes);
-        });
-    }
-
-    return allRags.map(rag => {
-        const sanitized = sanitizeRagNode(rag, { isOwner: rag.creator_id === requestingUserId });
-        sanitized.tools = (sanitized.tools || []).filter(t => t.status === 'PROMOTED');
+const hydrateDashboardRags = (rows, maps, requestingUserId = null) => {
+    const { forksMap = {}, evalMap = {}, campaignMap = {}, mcpMap = {} } = maps || {};
+    return (rows || []).map((rag) => {
+        const isOwner = Boolean(requestingUserId && rag.creator_id === requestingUserId);
+        const sanitized = sanitizeRagNode(rag, { isOwner });
+        sanitized.tools = (sanitized.tools || []).filter((t) => t.status === 'PROMOTED');
         sanitized.forks = forksMap[rag.id] || 0;
         sanitized.evaluationResults = evalMap[rag.id] || [];
         sanitized.communityMcpTools = mcpMap[rag.id] || [];
@@ -464,6 +394,50 @@ const getPublicRags = async (requestingUserId = null) => {
         sanitized.campaign_end_date = campaignMap[rag.id]?.end_date || null;
         return sanitized;
     });
+};
+
+/**
+ * Superpone los RAGs (públicos y privados) del propietario autenticado con vista
+ * `{ isOwner: true }` sobre el snapshot público cacheado, sin mutar `publicRags`.
+ * Si el usuario no posee RAGs, retorna `publicRags` con 0 queries de enriquecimiento.
+ *
+ * @param {object[]} publicRags
+ * @param {string|null} ownerUserId
+ * @returns {Promise<object[]>}
+ */
+const applyOwnerDashboardOverlay = async (publicRags, ownerUserId) => {
+    if (!ownerUserId) return publicRags || [];
+
+    const ownedRows = await ragNodeRepository.findOwnedDashboardRows(ownerUserId);
+    if (!ownedRows || ownedRows.length === 0) {
+        return publicRags || [];
+    }
+
+    const ownedMaps = await ragNodeRepository.fetchDashboardEnrichmentMaps(ownedRows.map((r) => r.id));
+    const sanitizedOwned = hydrateDashboardRags(ownedRows, ownedMaps, ownerUserId);
+    const ownedIdSet = new Set(sanitizedOwned.map((r) => r.id));
+
+    return [
+        ...sanitizedOwned,
+        ...(publicRags || []).filter((r) => !ownedIdSet.has(r.id)),
+    ].sort((a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0));
+};
+
+/**
+ * Obtiene todos los RAGs públicos + los privados del creador autenticado.
+ * No invoca `catalogReadCacheProxy.getOrFetch*` internamente para evitar re-entrada.
+ * @param {string|null} requestingUserId
+ * @returns {Promise<object[]>}
+ */
+const getPublicRags = async (requestingUserId = null) => {
+    if (requestingUserId) {
+        const publicRags = await getPublicRags(null);
+        return applyOwnerDashboardOverlay(publicRags, requestingUserId);
+    }
+
+    const publicRows = await ragNodeRepository.findPublicDashboardRows();
+    const maps = await ragNodeRepository.fetchDashboardEnrichmentMaps(publicRows.map((r) => r.id));
+    return hydrateDashboardRags(publicRows, maps, null);
 };
 
 /**
@@ -635,6 +609,7 @@ const updateStatus = async (ragId, userId, status) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ status }).eq('id', ragId);
     if (error) throw error;
+    await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
 
@@ -645,6 +620,7 @@ const updateTopK = async (ragId, userId, topK) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ top_k: topK }).eq('id', ragId);
     if (error) throw error;
+    await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
 
@@ -655,6 +631,7 @@ const updateAbout = async (ragId, userId, longDescription) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ long_description: longDescription }).eq('id', ragId);
     if (error) throw error;
+    await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
 
@@ -665,6 +642,7 @@ const updateStructuredDescription = async (ragId, userId, structuredData) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ structured_description: structuredData }).eq('id', ragId);
     if (error) throw error;
+    await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
 
@@ -723,6 +701,7 @@ const updateBenchmarks = async (ragId, userId, testCasesRaw) => {
     }
 
     await supabase.from('rag_nodes').update({ accuracy: null, recall: null }).eq('id', ragId);
+    await catalogReadCacheProxy.invalidateCatalog();
 
     return { message: 'Benchmark actualizado exitosamente. Las evaluaciones previas han sido invalidadas.' };
 };
@@ -774,12 +753,7 @@ const getTopCompetitions = async (limit = 4) => {
             : Promise.resolve({ data: [] })
     ]);
 
-    const campaignMap = {};
-    if (activeCampaignsRes?.data) {
-        activeCampaignsRes.data.forEach(c => {
-            campaignMap[c.rag_id] = c;
-        });
-    }
+    const campaignMap = pickCampaignMap(activeCampaignsRes?.data);
 
     return (enriched || []).map(rag => {
         const sanitized = sanitizeRagNode(rag);
@@ -860,6 +834,7 @@ const removeCommunityMcpTool = async (ragId, mcpNodeId, userId) => {
 module.exports = {
     createRagAggregate,
     getPublicRags,
+    applyOwnerDashboardOverlay,
     getRagById,
     getForks,
     deleteRag,

@@ -8,7 +8,7 @@ relacionado con
 
 # Registro Analítico de Deudas Técnicas — Solertis
 
-Este documento detalla las **Deudas Técnicas actuales** de la plataforma **Solertis**, verificadas directamente contra el código real (`prototipo/backend`, `prototipo/frontend`, `prototipo/supabase`) y la infraestructura en producción (`api.solertis.dev`, `solertis.dev`, Supabase `<SUPABASE_PROJECT_REF>`), separando claramente las **11 deudas y consideraciones operativas activas** (`DT0` PayPal sandbox, `DT1` auto-pausa Aura Free, `DT12` multi-réplica SSE, `DT15` desacoplamiento de `render_community` a VPS dedicado, `DT16` aprovisionamiento dinámico de VPS/instancias pagas, `DT19` aislamiento del motor ONNX en proceso hijo, `DT20` migración ligera de `uptime-watchdog` a servicio externo dedicado, `DT21` escalamiento a planes pagos de infraestructura, `DT22` offload de embeddings de consulta `preComputedEmbedding` en Web Chat y Gateway `/v1`, `DT23` saneamiento de índices PostgreSQL: 8 índices faltantes en hot paths y 8 redundantes/muertos y `DT24` integración futura de Elasticsearch para búsqueda de `rag_nodes` y `mcp_nodes`) de aquellas **13 deudas que ya fueron 100% resueltas y cerradas** (`DT2`, `DT4`, `DT5`, `DT6`, `DT7`, `DT8`, `DT9`, `DT10`, `DT11`, `DT13`, `DT14`, `DT17`, `DT18`).
+Este documento detalla las **Deudas Técnicas actuales** de la plataforma **Solertis**, verificadas directamente contra el código real (`prototipo/backend`, `prototipo/frontend`, `prototipo/supabase`) y la infraestructura en producción (`api.solertis.dev`, `solertis.dev`, Supabase `<SUPABASE_PROJECT_REF>`), separando claramente las **11 deudas y consideraciones operativas activas o planificadas** (`DT0` PayPal sandbox, `DT1` auto-pausa Aura Free, `DT12` multi-réplica SSE, `DT15` desacoplamiento de `render_community` a VPS dedicado, `DT16` aprovisionamiento dinámico de VPS/instancias pagas, `DT19` aislamiento del motor ONNX en proceso hijo, `DT20` migración ligera de `uptime-watchdog` a servicio externo dedicado, `DT21` escalamiento a planes pagos de infraestructura, `DT22` offload de embeddings de consulta `preComputedEmbedding` en Web Chat y Gateway `/v1`, `DT24` integración futura de Elasticsearch para búsqueda de `rag_nodes` y `mcp_nodes` y `DT28` consolidación SQL futura del dashboard público mediante RPC `get_public_dashboard_cards()` y paginación server-side) —más `DT23` saneamiento de índices PostgreSQL ya resuelta en BD LIVE— de aquellas **13 deudas que ya fueron 100% resueltas y cerradas** (`DT2`, `DT4`, `DT5`, `DT6`, `DT7`, `DT8`, `DT9`, `DT10`, `DT11`, `DT13`, `DT14`, `DT17`, `DT18`).
 
 ---
 
@@ -34,6 +34,7 @@ quadrantChart
     "DT22: Offload preComputedEmbedding en Web Chat y /v1": [0.30, 0.55]
     "DT23: Saneamiento de Índices PG (8 Faltantes + 8 Redundantes)": [0.18, 0.62]
     "DT24: Integrar Elasticsearch para Búsqueda (rag_nodes / mcp_nodes)": [0.50, 0.55]
+    "DT28: RPC get_public_dashboard_cards() y Paginación (Fase 1B)": [0.35, 0.60]
 ```
 
 ---
@@ -69,7 +70,7 @@ quadrantChart
 - **Descripción**:
   - `lib/mcpSessionContext.js` externaliza los metadatos de sesión MCP en **Upstash Redis** (`mcp:session:<id>`) y PostgreSQL (`mcp_sessions`), pero el objeto `SSEServerTransport` que mantiene abierto el stream HTTP (`GET /mcp/rags/:ragId`) reside en la memoria de la instancia de Node.js que recibió la conexión (`_localTransports`).
   - Mientras Render opere con **1 instancia** (configuración actual), el `POST /mcp/rags/:ragId?sessionId=...` siempre encuentra el transporte local. Si Render se escala horizontalmente a $\ge 2$ réplicas sin *Sticky Sessions*, un `POST` enrutado a otra réplica devolverá `404` pidiendo reconectar.
-  - Adicionalmente, Upstash Redis opera en el tier Free (límite de comandos mensuales); si la cuota se agota, `RedisCache` degrada limpiamente a memoria local (`this._memory`).
+  - Adicionalmente, Upstash Redis opera en el tier Free (`500k cmds/mes`); si la cuota se agota, `RedisCache` degrada limpiamente a memoria local (`this._memory`). Con la **Fase 2B** ya desplegada —micro-caché **L1 en RAM** (`10s`, allowlist de prefijos acotada a `1,000` entradas / `<= 256 KB`, kill-switch `REDIS_L1_TTL_MS=0`, invalidación sincrónica `0 ms` en instancia única y `<= 10s` eventual al escalar a $\ge 2$ réplicas), script Lua dual atómico **`incrementDualWindow`** (`1 RTT`) y throttle adaptativo **`touchSession`** (`min(60s, ttlMs/3)`)—, el consumo se reduce de `3–10` a `~0.4–1.5 cmds/req`, extendiendo de **4× a 8×** la cuota gratuita de Upstash Free.
 - **Mitigación**: Al escalar Render a múltiples instancias, habilitar *Sticky Sessions* o añadir un canal `PUBLISH`/`SUBSCRIBE` en Redis para enrutar mensajes RPC entre réplicas, y monitorear el uso de comandos en la consola de Upstash.
 
 ---
@@ -121,7 +122,7 @@ quadrantChart
 - **Categoría**: Capacidad / Crecimiento de Demanda (>20–50 Usuarios Activos).
 - **Estado**: 🟡 **PLANIFICADA PARA ESCALADO DE TRÁFICO REAL**.
 - **Descripción**:
-  - Las optimizaciones de Fases 0–2 de [Plan de Optimización Hardware y Embeddings](Recursos_hardware/00_Matriz_Resumen_Hardware.md) y [Plan de Reducción de Tráfico en Reposo](Recursos_hardware/06_Supabase_Cloud.md) permiten operar a costo `$0` adicional hasta ~20 usuarios activos concurrentes.
+  - Las optimizaciones de Fases 0–2 de [Plan de Optimización Hardware y Embeddings](Recursos_hardware/00_Matriz_Resumen_Hardware.md) y [Plan de Reducción de Tráfico en Reposo](Recursos_hardware/06_Supabase_Cloud.md) permiten operar a costo `$0` adicional hasta ~20 usuarios activos concurrentes. Con la **Fase 1A + 2B** (`CatalogReadCacheProxy` con `Singleflight` + `_invalidationEpoch` + micro-caché L1 de `10s` con allowlist de `1,000` entradas / `<= 256 KB`, coherente en `0 ms` en instancia única y `<= 10s` eventual en multi-réplica, Lua dual `incrementDualWindow` y throttle adaptativo `touchSession`), la cuota gratuita de `500k cmds/mes` de Upstash Free se extiende entre **4× y 8×** (`~0.4–1.5 cmds/req`).
   - Al superar ese umbral de demanda sostenida, los límites físicos de los tiers actuales (`solertis-backend` Starter `512 MB / 0.5 vCPU`, Upstash Redis Free `500k cmds/mes` y Supabase Free `5 GB/mes` Egress) exigirán escalar a planes pagos.
 - **Mitigación y Plan de Evolución**:
   1. Subir `solertis-backend` a **Render Standard (`2 GB RAM / 1 vCPU`)** — techo objetivo evaluado — y separar workers (`RUN_BACKGROUND_WORKERS=true`) si la carga de fondo compite con la API.
@@ -180,6 +181,15 @@ quadrantChart
 - **Mitigación y Plan de Evolución**:
   - Cuando Solertis esté establecido, integrar una base de datos **Elasticsearch** sincronizada (p. ej. vía outbox/eventos de creación y actualización de `rag_nodes` y `mcp_nodes`) para simplificar y acelerar la búsqueda unificada desde las tres vistas.
 
+### DT28: Consolidación SQL Futura del Dashboard Público mediante RPC `get_public_dashboard_cards()` y Paginación Server-Side (Evolución Fase 1A → 1B)
+- **Categoría**: Rendimiento de Catálogo / Reducción de Ondas PostgREST y Egress.
+- **Estado**: 🟡 **PLANIFICADA A FUTURO (Tras mitigación Node-only Fase 1A con Singleflight + L1 + Overlay)**.
+- **Descripción**:
+  - Con la **Fase 1A** ya desplegada (`CatalogReadCacheProxy` con `Singleflight` + `_invalidationEpoch`, micro-caché L1 de `10s`, extracción escalar `RAG_DASHBOARD_PUBLIC_CONFIG_FIELDS` en `RagNodeRepository` y patrón **Overlay** para usuarios autenticados), el 99% de lecturas del dashboard se sirven en `<5–45 ms` sin golpear PostgreSQL.
+  - No obstante, en un *Cache Miss* frío siguen ejecutándose **2 ondas HTTP a PostgREST** (`rag_nodes` + `Promise.all` de 4 lecturas `.in(...)`) sin paginación server-side. Si el catálogo público supera **~150–250 nodos**, los filtros `.in('resource_id', ragIds)` por HTTP `GET` se acercarán al límite de longitud de URL de PostgREST (`414 URI Too Long`).
+- **Mitigación y Plan de Evolución (Fase 1B)**:
+  - Crear una migración aditiva con la RPC `public.get_public_dashboard_cards(p_limit int, p_offset int)` que consolide los joins (`users`, última `rag_evaluation_results` con `DISTINCT ON`, campaña activa `campaigns`, `rag_mcp_tools` y `get_fork_counts`) en **1 sola llamada SQL con paginación server-side**.
+
 ---
 
 ## 3. Historial de Deudas Técnicas 100% Resueltas (Cerradas en Fases 0–8)
@@ -217,6 +227,7 @@ quadrantChart
 | **DT22** | Offload de embeddings de consulta (`preComputedEmbedding`) no cableado en Web Chat (`CU08`) ni Gateway `/v1` (`CU11`) | Media | Baja | Activa | Cablear `lib/preComputedEmbedding.js` en `control_ConsultarChatRAG.js`, `OpenAICompatibilityAdapter.js` y `frontend/src/hooks/useChat.ts` (ya operativo en `CU12` MCP `search_context`). |
 | **DT23** | Saneamiento de índices PostgreSQL (8 índices faltantes en hot paths/crons y 8 redundantes/muertos) | Media-Alta | Baja | Activa (Quick Win) | Desplegar migración con `CREATE/DROP INDEX CONCURRENTLY` para los 8 faltantes y 8 redundantes detallados en [D_Entidad_Relacion](D_entidad_Relacion/D_Entidad_Relacion.md) (§5.3 y §5.4). |
 | **DT24** | Integración futura de Elasticsearch para búsqueda de `rag_nodes` y `mcp_nodes` desde las tres vistas | Media | Media | Planificada (post-consolidación de Solertis) | Integrar Elasticsearch sincronizado con `rag_nodes` y `mcp_nodes` para simplificar y acelerar la búsqueda desde las tres vistas. |
+| **DT28** | Consolidación SQL futura del dashboard público (`get_public_dashboard_cards()` + paginación server-side — Evolución Fase 1A → 1B) | Media | Baja-Media | Planificada a futuro (Fase 1A activa) | Desplegar migración aditiva con RPC `public.get_public_dashboard_cards(p_limit, p_offset)` antes de superar ~150–250 nodos públicos (`414 URI Too Long`). |
 
 ---
 

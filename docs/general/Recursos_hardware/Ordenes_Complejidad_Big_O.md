@@ -16,7 +16,7 @@ relacionado con
 
 | Notación | Nombre | Comportamiento al crecer $N$ | Ejemplos en Solertis |
 | :--- | :--- | :--- | :--- |
-| **$O(1)$** | Constante | Tiempo y costo independientes del tamaño de los datos. | Lecturas/escrituras por clave en Upstash Redis (`GET`/`SETEX`), verificación JWT/HMAC, acceso a objetos en Storage por clave, `MERGE (h:Heartbeat {id: 1})`. |
+| **$O(1)$** | Constante | Tiempo y costo independientes del tamaño de los datos. | Lecturas/escrituras en micro-caché L1 (`Map` LRU, `<= 1,000` entradas / `<= 256 KB` ≈ `1–3 MB` RAM) y Upstash Redis (`GET`/`SETEX`, script Lua dual `incrementDualWindow` en `1 RTT`), coalescing `Singleflight` (`_inFlight` + `_invalidationEpoch`), verificación JWT/HMAC, acceso a objetos en Storage por clave, `MERGE (h:Heartbeat {id: 1})`. |
 | **$O(\log N)$** | Logarítmica | Crece muy lentamente; duplicar $N$ añade solo 1 paso extra. | Búsquedas por índice B-Tree/PK en PostgreSQL (`users`, `rag_configs`), `claim` en `job_queue` con `SKIP LOCKED`, **búsqueda aproximada de vecinos en índices vectoriales HNSW** (`dato_embeddings_384`, Pinecone). |
 | **$O(N)$** | Lineal | El tiempo crece proporcionalmente al número de elementos $N$ procesados. | Extracción/hashing SHA-256 de chunks en ingesta (`MassiveCurator`, `edgeAiEmbedder`), lectura acotada `LIMIT <= 10,000` en SQL externo, renderizado de $M$ filas paginadas en AdminUI, batches de Outbox $O(B)$ ($B \le 10$). |
 | **$O(N \log N)$** | Lineal-logarítmica | Típico de algoritmos eficientes de ordenamiento. | Ordenamiento del catálogo en cliente (`computeHotnessScore` sobre $R$ nodos RAG en `/`). |

@@ -25,6 +25,7 @@ const { ssrfProtectionProxy: defaultSsrfProxy } = require('../../proxies/SsrfPro
 const {
   encryptedToolHeadersDecorator: defaultHeadersDecorator,
 } = require('./EncryptedToolHeadersDecorator');
+const catalogReadCacheProxy = require('../../proxies/CatalogReadCacheProxy');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -102,7 +103,9 @@ class ManageToolCommand extends ICapabilityCommand {
     await this._ensureOwnership(ragId, userId, skipOwnership);
 
     if (action === 'delete') {
-      return Tool.delete(ragId, toolId, { supabase: this.supabase });
+      const deleted = await Tool.delete(ragId, toolId, { supabase: this.supabase });
+      await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
+      return deleted;
     }
 
     const rawUrl = context.normalizedUrl || String(payload.mcpUrl || payload.mcp_url || '').trim();
@@ -120,6 +123,7 @@ class ManageToolCommand extends ICapabilityCommand {
       { supabase: this.supabase }
     );
 
+    await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
     return this.headersDecorator.sanitizeToolOutput(toolEntity.toJSON());
   }
 }
@@ -246,7 +250,9 @@ class AttachMcpCommand extends ICapabilityCommand {
     await this._ensureOwnership(ragId, userId, skipOwnership);
 
     if (action === 'detach') {
-      return RagMcpTool.deleteAttachment(ragId, mcpNodeId, { supabase: this.supabase });
+      const detached = await RagMcpTool.deleteAttachment(ragId, mcpNodeId, { supabase: this.supabase });
+      await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
+      return detached;
     }
 
     const mcpNode = await McpNode.findById(mcpNodeId, { supabase: this.supabase });
@@ -263,7 +269,9 @@ class AttachMcpCommand extends ICapabilityCommand {
       throw error;
     }
 
-    return RagMcpTool.upsertAttachment(ragId, mcpNodeId, { supabase: this.supabase });
+    const attached = await RagMcpTool.upsertAttachment(ragId, mcpNodeId, { supabase: this.supabase });
+    await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
+    return attached;
   }
 }
 

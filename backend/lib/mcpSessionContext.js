@@ -46,7 +46,7 @@ class McpSessionStore {
 
     /**
      * Referencias locales solo para sockets SSE activos en este proceso:
-     * sessionId → { transport, server, ragId, userId, apiKeyId, lastSeen, lastDbHeartbeat }
+     * sessionId → { transport, server, ragId, userId, apiKeyId, lastSeen, lastDbHeartbeat, lastRedisHeartbeat }
      * @type {Map<string, object>}
      */
     this._localTransports = new Map();
@@ -131,6 +131,7 @@ class McpSessionStore {
         apiKeyId,
         lastSeen: now,
         lastDbHeartbeat: now,
+        lastRedisHeartbeat: now,
       });
     }
 
@@ -225,34 +226,45 @@ class McpSessionStore {
   }
 
   /**
-   * Renueva el TTL de la sesión en memoria local, RedisCache y (throttled) en `mcp_sessions`.
+   * Renueva el TTL de la sesión en memoria local, (throttled) en RedisCache y (throttled) en `mcp_sessions`.
    * @param {string} sessionId
+   * @param {object|null} [knownMetadata=null]
    * @returns {Promise<void>}
    */
-  async touchSession(sessionId) {
+  async touchSession(sessionId, knownMetadata = null) {
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
     const expiresAtIso = new Date(now + this.ttlMs).toISOString();
 
+    const effectiveThrottleMs = Math.min(
+      HEARTBEAT_THROTTLE_MS,
+      Math.max(1000, Math.floor(this.ttlMs / 3))
+    );
+
     const local = this._localTransports.get(sessionId);
     let shouldUpdateDb = true;
+    let shouldUpdateRedis = true;
     if (local) {
       local.lastSeen = now;
       shouldUpdateDb = (now - (local.lastDbHeartbeat || 0)) >= HEARTBEAT_THROTTLE_MS;
       if (shouldUpdateDb) local.lastDbHeartbeat = now;
+      shouldUpdateRedis = (now - (local.lastRedisHeartbeat || 0)) >= effectiveThrottleMs;
     }
 
-    try {
-      const existing = await this.redisCache.get(this._cacheKey(sessionId));
-      if (existing) {
-        await this.redisCache.setEx(this._cacheKey(sessionId), this.ttlSeconds, {
-          ...existing,
-          last_heartbeat_at: nowIso,
-          expires_at: expiresAtIso,
-        });
+    if (shouldUpdateRedis) {
+      try {
+        const existing = knownMetadata || (await this.redisCache.get(this._cacheKey(sessionId)));
+        if (existing) {
+          await this.redisCache.setEx(this._cacheKey(sessionId), this.ttlSeconds, {
+            ...existing,
+            last_heartbeat_at: nowIso,
+            expires_at: expiresAtIso,
+          });
+          if (local) local.lastRedisHeartbeat = now;
+        }
+      } catch (err) {
+        this.logger.warn({ err, sessionId }, '[mcpSessionContext] Error renovando TTL en RedisCache');
       }
-    } catch (err) {
-      this.logger.warn({ err, sessionId }, '[mcpSessionContext] Error renovando TTL en RedisCache');
     }
 
     if (shouldUpdateDb) {

@@ -14,6 +14,7 @@ const logger = require('../lib/logger');
 const ragNodeRepository = require('../repositories/RagNodeRepository');
 const dataSourceRepository = require('../repositories/DataSourceRepository');
 const { ingestionInfrastructureFactory } = require('./ingestion/IngestionInfrastructureFactory');
+const catalogReadCacheProxy = require('../proxies/CatalogReadCacheProxy');
 const verifyOwnership = (ragId, userId) => ragNodeRepository.verifyOwnership(ragId, userId);
 
 /**
@@ -132,6 +133,7 @@ const addSource = async (ragId, userId, sourceData) => {
         });
     }
 
+    await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
     return newSource;
 };
 
@@ -164,6 +166,7 @@ const deleteSource = async (ragId, sourceId, userId) => {
     // Fase 2: fuente aún en 'uploading' → limpieza local ACID (0 llamadas externas).
     if (source.status === 'uploading') {
         await dataSourceRepository.cleanupUploadingSource(source.id);
+        await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
         return true;
     }
 
@@ -236,6 +239,7 @@ const deleteSource = async (ragId, sourceId, userId) => {
         .eq('rag_id', ragId);
 
     if (deleteError) throw deleteError;
+    await catalogReadCacheProxy.invalidateCatalog().catch(() => {});
     return true;
 };
 

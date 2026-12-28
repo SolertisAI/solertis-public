@@ -280,7 +280,7 @@ class ControlConsumirRagServidorMCP {
       return res.status(404).json(this.protocolAdapter.toMcpErrorResponse(-32001, msg));
     }
 
-    await this.sessionStore.touchSession(sessionId);
+    await this.sessionStore.touchSession(sessionId, metadata);
 
     try {
       await this.sessionStore.run(

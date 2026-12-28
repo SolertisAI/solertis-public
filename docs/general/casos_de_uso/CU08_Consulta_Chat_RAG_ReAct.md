@@ -469,7 +469,7 @@ sequenceDiagram
     Cons->>UI: Envía consulta en el chat web
     UI->>Gate: openEventStream(POST /api/rags/:id/chat, /api/rags/chat o /api/r/:slug/chat + X-Idempotency-Key)
     Gate->>Gate: ipPreLimiter(req.ip) — ventana 60 s, techo 300 req/min, tope MAX_MEMORY_ENTRIES = 10000 (0 comandos Upstash, 0 llamadas a GoTrue)
-    Gate->>Gate: applyChatRateLimit(req) — chatRateLimiter prefix 'chat' (50 msg/15 min) + ragTenantQueryLimiter scope 'chat' (60 s, 25/IP y 150/nodo, Lua INCR+EXPIRE en 1 RTT)
+    Gate->>Gate: applyChatRateLimit(req) — chatRateLimiter prefix 'chat' (50 msg/15 min) + ragTenantQueryLimiter scope 'chat' (60 s, 25/IP y 150/nodo, Lua dual incrementDualWindow en 1 RTT sin incrementar nodeKey si IP > maxPerIp)
     Note over Gate,Auth: Orden real en routes/rag.routes.js (POST /:id/chat, /chat y /api/r/:slug/chat): ipPreLimiter() global -> chatRateLimiter -> ragTenantQueryLimiter -> AuthMiddleware / control_ConsultarChatRAG, el limitador nunca espera a GoTrue
     alt Límite de tasa excedido (ipPreLimiter, chatRateLimiter o ragTenantQueryLimiter)
         Gate-->>UI: 429 Too Many Requests
@@ -678,7 +678,7 @@ sequenceDiagram
 | **[02_Vercel_Edge_CDN](../Recursos_hardware/02_Vercel_Edge_CDN.md)** | Sirve SPA y proxifica `POST /api/rags/:id/chat` (SSE). | Streaming continuo para evitar timeout de respuesta inicial. |
 | **[03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md)** | Ejecuta `control_ConsultarChatRAG`, ReAct, cola ONNX `LLMHelper` y `SSEStreamObserver`. | `EDGE_AI_ONNX_THREADS=1`, concurrencia `1`, timeout cola `15 s` (`503 EMBEDDING_QUEUE_TIMEOUT`), `DRIVER_MAX_CACHE_SIZE = 15`, `DRIVER_IDLE_TTL_MS = 30 min`. |
 | **[04_Render_Neo4j_Community_Docker](../Recursos_hardware/04_Render_Neo4j_Community_Docker.md)** | Almacén grafo/vectorial para `storage_tier = 'render_community'`. | `vectorSearchDeadlineMs = 8000 ms`, caché `SHOW INDEXES` TTL `5 min`. |
-| **[05_Upstash_Redis](../Recursos_hardware/05_Upstash_Redis.md)** | Rate limiting (`chatRateLimiter`, `ragTenantQueryLimiter`) y caché `ragQueryCacheService`. | `getOrComputeEmbedding` TTL `3600 s`, Lua `INCR + EXPIRE` en 1 RTT; fallback en memoria `MAX_MEMORY_ENTRIES = 10000`. |
+| **[05_Upstash_Redis](../Recursos_hardware/05_Upstash_Redis.md)** | Rate limiting (`chatRateLimiter`, `ragTenantQueryLimiter` vía **1 solo script Lua atómico `incrementDualWindow` en `1 RTT`**, con cortocircuito anti-noisy-neighbor que no incrementa `nodeKey` cuando una IP supera `maxPerIp`) y caché `ragQueryCacheService` / `Neo4jTenantRouter` con **serialización JSON simple** (lectura retrocompatible de strings legados) y micro-caché L1 (`10s`). | `getOrComputeEmbedding` TTL `3600 s`, `incrementDualWindow` en `1 RTT`; fallback en memoria `MAX_MEMORY_ENTRIES = 10000`. |
 | **[06_Supabase_Cloud](../Recursos_hardware/06_Supabase_Cloud.md)** | Auth JWT, repositorios `rag_nodes`/`rag_configs`, RPCs de escrow y `observation_records`. | `RagExecutionContext.fromLoaded` garantiza **0 queries extra** en el *hot-path*. |
 | **[07_Neo4j_AuraDB_Personal_y_BYODB](../Recursos_hardware/07_Neo4j_AuraDB_Personal_y_BYODB.md)** | Almacén grafo/vectorial para `aura_personal` y `byodb`. | Timeout lectura `8000 ms` (`10 s` driver), pool `20`. |
 | **[08_Pinecone_Cloud_BYODB](../Recursos_hardware/08_Pinecone_Cloud_BYODB.md)** | Búsqueda vectorial BYODB aislada por `namespace = ragId`. | Filtro `{ frequency_level: { $ne: 0 } }` en consultas. |

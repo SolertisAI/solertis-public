@@ -44,9 +44,12 @@ const requireUserId = (req, next) => {
 const getDashboard = async (req, res, next) => {
   try {
     const userId = await extractOptionalUserId(req);
+    const publicRags = await catalogReadCacheProxy.getOrFetchRagsDashboard(() =>
+      control_CrearConfigurarNodoRAG.listarDashboard(null)
+    );
     const rags = userId === null
-      ? await catalogReadCacheProxy.getOrFetchRagsDashboard(() => control_CrearConfigurarNodoRAG.listarDashboard(null))
-      : await control_CrearConfigurarNodoRAG.listarDashboard(userId);
+      ? publicRags
+      : await control_CrearConfigurarNodoRAG.aplicarOverlayPropietarioDashboard(publicRags, userId);
     return res.status(200).json({
       message: 'Dashboard de RAGs públicos obtenido exitosamente.',
       count: rags.length,
@@ -109,7 +112,9 @@ const getForks = async (req, res, next) => {
 const getTopCompetitions = async (req, res, next) => {
   try {
     const limit = parseInt(req.query.limit, 10) || 4;
-    const rags = await control_CrearConfigurarNodoRAG.obtenerTopCompetitions(limit);
+    const rags = await catalogReadCacheProxy.getOrFetchTopCompetitions(limit, () =>
+      control_CrearConfigurarNodoRAG.obtenerTopCompetitions(limit)
+    );
     return res.status(200).json({
       message: 'Top competitions obtenidos exitosamente.',
       count: rags.length,
@@ -123,7 +128,9 @@ const getTopCompetitions = async (req, res, next) => {
 const getTopTrending = async (req, res, next) => {
   try {
     const limit = parseInt(req.query.limit, 10) || 4;
-    const rags = await control_CrearConfigurarNodoRAG.obtenerTopTrending(limit);
+    const rags = await catalogReadCacheProxy.getOrFetchTopTrending(limit, () =>
+      control_CrearConfigurarNodoRAG.obtenerTopTrending(limit)
+    );
     return res.status(200).json({
       message: 'Top trending obtenidos exitosamente.',
       count: rags.length,

@@ -8,7 +8,7 @@ relacionado con
 # Nodo 05: Upstash Serverless Redis (`us-west-2`)
 
 > **Rol en la topología (`D_Componentes.md` / `D_Despliegue_Global.md`):** Capa transversal serverless de caché y estado distribuido sobre TLS (`rediss://:6379` en Oregon `us-west-2`, misma región que Render). Aloja el **Route Registry** (`rag:route:<slug>`), **Query & Embedding Cache** (`rag:qemb:*`, `rag:qctx:*`), **Rate Limiting** (`rateLimiter.js` y `ragTenantProtection.js` por `(rag_id, IP)`), **API Key Cache** (`apikey:hash:*`), **MCP Sessions** (`mcp:session:*`), **Catalog Cache** (`catalog:*`), **Anti-spam Dedup** (`CU16`) y **Presupuesto Diario LLM Subsidiado** (`guard:llm:daily_subsidized_calls:*`).
-> **Plan actual (`Plan_Contingencia_Alta_Demanda.md:22`, `D_Despliegue_Global.md:192`):** **Upstash Redis Tier Free** (política `Eviction: ON`, límite **500,000 comandos/mes** o 10k/día en planes legacy). Si falta o falla, `lib/redisCache.js` degrada automáticamente a un `Map` en memoria local (máx. `10,000` entradas).
+> **Plan actual (`Plan_Contingencia_Alta_Demanda.md:22`, `D_Despliegue_Global.md:192`):** **Upstash Redis Tier Free** (política `Eviction: ON`, límite **500,000 comandos/mes** o 10k/día en planes legacy). Delante de Upstash, `lib/redisCache.js` opera con **micro-caché L1 en RAM (`10s`, allowlist acotada a `1,000` entradas / `<= 256 KB` ≈ `1–3 MB` RAM, kill-switch `REDIS_L1_TTL_MS=0`)**, script Lua dual atómico **`incrementDualWindow`** (`1 RTT`, con cortocircuito anti-noisy-neighbor) y throttle adaptativo **`mcpSessionContext.touchSession`** (`min(60s, ttlMs/3)`). Si falta o falla Redis, degrada automáticamente a un `Map` en memoria local (máx. `10,000` entradas).
 > **Tipo de nodo:** **Nube con Autoescalado Elástico / Serverless Multi-Tenant** (cuota mensual de comandos y memoria).
 
 ---
@@ -32,7 +32,7 @@ relacionado con
 
 ## 2. Servicios en el Nodo — Valores Promedio (Uso Normal: ~5–15 usuarios concurrentes)
 
-Cada request típico al backend ejecuta entre **3 y 6 comandos Redis** (`Plan_Contingencia_Alta_Demanda.md:22`): `rateLimiter` (`MULTI INCR + PEXPIRE`), `ragTenantProtection` (`2 × incrementWindow`), y 1–2 lecturas/escrituras de caché.
+Tras la **Fase 2B** (micro-caché L1 `10s` allowlist `1,000` entradas / `<= 256 KB` + `Singleflight` + Lua dual `incrementDualWindow` `1 RTT` + throttle adaptativo `touchSession`), el consumo efectivo baja de **`3–10`** a **`~0.4–1.5 cmds/req`**, extendiendo **4×–8×** la cuota gratuita de `500k cmds/mes` (con `kill-switch` en caliente `REDIS_L1_TTL_MS=0`).
 
 | Servicio                                                                          |                                          Carga (RPS )                                           |    Réplicas    |      CPU       |                       RAM Total                        |   Red (Mbps Pico)   |  Disco  |              Pool Conexiones DB               | [Ordenes_Complejidad_Big_O](Ordenes_Complejidad_Big_O.md) por consulta/usuario                  |     |
 | :-------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------: | :------------: | :------------: | :----------------------------------------------------: | :-----------------: | :-----: | :-------------------------------------------: | :-------------------------------------------------------------------- | --- |
@@ -46,7 +46,7 @@ Cada request típico al backend ejecuta entre **3 y 6 comandos Redis** (`Plan_Co
 
 ## 3. Servicios en el Nodo — Valores Pico (100 Usuarios Activos a la Vez)
 
-Con **100 usuarios activos simultáneamente** generando **40 – 90 RPS** en `solertis-backend`, y un promedio de **4.5 comandos Redis por request**, Upstash recibe **180 – 405 comandos/s** sostenidos durante el pico.
+Con **100 usuarios activos simultáneamente** generando **40 – 90 RPS** en `solertis-backend`, y un promedio optimizado de **`~0.4 – 1.5 cmds/req`** (Fase 2B: L1 + `Singleflight` + `incrementDualWindow` + `touchSession`), Upstash recibe solo **~16 – 135 cmds/s** en lugar de los **180 – 405 cmds/s** previos.
 
 | Servicio                                                        |                   Carga (RPS )                   |    Réplicas    |           CPU            |                               RAM Total                               |  Red (Mbps Pico)   |  Disco  |  Pool Conexiones DB  | [Ordenes_Complejidad_Big_O](Ordenes_Complejidad_Big_O.md) por consulta/usuario     |
 | :-------------------------------------------------------------- | :----------------------------------------------: | :------------: | :----------------------: | :-------------------------------------------------------------------: | :----------------: | :-----: | :------------------: | :------------------------------------------------------- |

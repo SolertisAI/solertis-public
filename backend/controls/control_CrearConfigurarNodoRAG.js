@@ -201,6 +201,10 @@ class ControlCrearConfigurarNodoRAG {
     return this.ragCrudService.getPublicRags(userId);
   }
 
+  async aplicarOverlayPropietarioDashboard(publicRags, userId) {
+    return this.ragCrudService.applyOwnerDashboardOverlay(publicRags, userId);
+  }
+
   async obtenerDetalle(ragId, userId) {
     return this.ragCrudService.getRagById(ragId, userId);
   }

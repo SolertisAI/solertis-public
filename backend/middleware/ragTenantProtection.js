@@ -104,7 +104,24 @@ function createRagScopedRateLimiter(opts = {}) {
 
     try {
       const ipKey = `rag:rl:${scope}:ip:${ragKey}:${clientIp}`;
-      const ipCount = await redis.incrementWindow(ipKey, windowSeconds);
+      const nodeKey = `rag:rl:${scope}:node:${ragKey}`;
+      let ipCount;
+      let nodeCount;
+
+      if (typeof redis.incrementDualWindow === 'function') {
+        ({ ipCount, nodeCount } = await redis.incrementDualWindow(
+          ipKey,
+          nodeKey,
+          windowSeconds,
+          effectiveMaxPerIp
+        ));
+      } else {
+        ipCount = await redis.incrementWindow(ipKey, windowSeconds);
+        nodeCount = ipCount > effectiveMaxPerIp
+          ? -1
+          : await redis.incrementWindow(nodeKey, windowSeconds);
+      }
+
       if (ipCount > effectiveMaxPerIp) {
         return res.status(429).json({
           error: 'TooManyRequests',
@@ -113,8 +130,6 @@ function createRagScopedRateLimiter(opts = {}) {
         });
       }
 
-      const nodeKey = `rag:rl:${scope}:node:${ragKey}`;
-      const nodeCount = await redis.incrementWindow(nodeKey, windowSeconds);
       if (nodeCount > effectiveMaxPerRag) {
         return res.status(429).json({
           error: 'TooManyRequests',
@@ -154,7 +169,7 @@ class RagQueryCacheService {
     const vec = await computeFn();
     if (Array.isArray(vec) && vec.length > 0) {
       try {
-        await this.redis.setEx(key, EMBEDDING_CACHE_TTL_SEC, JSON.stringify(vec));
+        await this.redis.setEx(key, EMBEDDING_CACHE_TTL_SEC, vec);
       } catch (_) {
         // Non-fatal
       }
@@ -178,7 +193,7 @@ class RagQueryCacheService {
     if (Array.isArray(contexts) && contexts.length > 0) {
       try {
         const dynamicTtl = runtimeProtectionPolicy.contextCacheTtlSec || CONTEXT_CACHE_TTL_SEC;
-        await this.redis.setEx(key, dynamicTtl, JSON.stringify(contexts));
+        await this.redis.setEx(key, dynamicTtl, contexts);
       } catch (_) {
         // Non-fatal
       }

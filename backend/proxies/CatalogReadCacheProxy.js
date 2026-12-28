@@ -32,6 +32,18 @@ class CatalogReadCacheProxy {
         this.catalogTtlSeconds = deps.catalogTtlSeconds || DEFAULT_CATALOG_TTL_SECONDS;
         this.rankingTtlSeconds = deps.rankingTtlSeconds || DEFAULT_RANKING_TTL_SECONDS;
         this.registryTtlSeconds = deps.registryTtlSeconds || DEFAULT_REGISTRY_TTL_SECONDS;
+        this._inFlight = new Map();
+        this._invalidationEpoch = 0;
+    }
+
+    /**
+     * Clona de forma segura valores no nulos para impedir mutaciones por referencia
+     * entre callers concurrentes (leader y followers de Singleflight) o HITs en memoria.
+     * @private
+     */
+    _cloneSafe(val) {
+        if (val === null || val === undefined) return val;
+        return structuredClone(val);
     }
 
     /**
@@ -54,30 +66,8 @@ class CatalogReadCacheProxy {
      * @returns {Promise<object>}
      */
     async getOrFetchCatalog(filterSpec, strategy) {
-        if (shouldBypassCache()) {
-            return strategy.executeQuery(filterSpec);
-        }
-
         const cacheKey = this.buildCatalogCacheKey(filterSpec);
-
-        try {
-            const cached = await this.cache.get(cacheKey);
-            if (cached !== null && cached !== undefined) {
-                return cached;
-            }
-        } catch (err) {
-            logger.warn({ err: err.message, cacheKey }, '[CatalogReadCacheProxy] Cache read failed; falling back to strategy');
-        }
-
-        const fresh = await strategy.executeQuery(filterSpec);
-
-        try {
-            await this.cache.setEx(cacheKey, this.catalogTtlSeconds, fresh);
-        } catch (err) {
-            logger.warn({ err: err.message, cacheKey }, '[CatalogReadCacheProxy] Cache write failed (ignored)');
-        }
-
-        return fresh;
+        return this._getOrFetch(cacheKey, this.catalogTtlSeconds, () => strategy.executeQuery(filterSpec));
     }
 
     /**
@@ -146,9 +136,13 @@ class CatalogReadCacheProxy {
 
     /**
      * Invalida todas las entradas de catálogo bajo el prefijo `catalog:`.
+     * Incrementa `_invalidationEpoch` y limpia `_inFlight` para impedir que
+     * un fetch en vuelo anterior a la mutación repoble el caché con datos viejos.
      * @returns {Promise<number>}
      */
     async invalidateCatalog() {
+        this._invalidationEpoch += 1;
+        this._inFlight.clear();
         try {
             return await this.cache.invalidatePrefix('catalog:');
         } catch (err) {
@@ -158,7 +152,9 @@ class CatalogReadCacheProxy {
     }
 
     /**
-     * Helper interno read-through con degradación segura.
+     * Helper interno read-through con Singleflight, epoch anti-stale y degradación segura.
+     * Registra `fetchPromise` en `_inFlight` de forma síncrona **antes** de `await this.cache.get`
+     * para evitar estampidas de `GET`s hacia Upstash Redis en caché fría.
      * @private
      */
     async _getOrFetch(cacheKey, ttlSeconds, fetcher) {
@@ -166,24 +162,42 @@ class CatalogReadCacheProxy {
             return fetcher();
         }
 
-        try {
-            const cached = await this.cache.get(cacheKey);
-            if (cached !== null && cached !== undefined) {
-                return cached;
+        const existingInFlight = this._inFlight.get(cacheKey);
+        if (existingInFlight) {
+            return this._cloneSafe(await existingInFlight);
+        }
+
+        const epochAtStart = this._invalidationEpoch;
+        const fetchPromise = (async () => {
+            try {
+                const cached = await this.cache.get(cacheKey);
+                if (cached !== null && cached !== undefined) {
+                    return cached;
+                }
+            } catch (err) {
+                logger.warn({ err: err.message, cacheKey }, '[CatalogReadCacheProxy] Cache read failed');
             }
-        } catch (err) {
-            logger.warn({ err: err.message, cacheKey }, '[CatalogReadCacheProxy] Cache read failed');
-        }
 
-        const fresh = await fetcher();
+            const fresh = await fetcher();
+            if (fresh !== null && fresh !== undefined && this._invalidationEpoch === epochAtStart) {
+                try {
+                    await this.cache.setEx(cacheKey, ttlSeconds, fresh);
+                } catch (err) {
+                    logger.warn({ err: err.message, cacheKey }, '[CatalogReadCacheProxy] Cache write failed');
+                }
+            }
+            return fresh;
+        })();
 
+        this._inFlight.set(cacheKey, fetchPromise);
         try {
-            await this.cache.setEx(cacheKey, ttlSeconds, fresh);
-        } catch (err) {
-            logger.warn({ err: err.message, cacheKey }, '[CatalogReadCacheProxy] Cache write failed');
+            const result = await fetchPromise;
+            return this._cloneSafe(result);
+        } finally {
+            if (this._inFlight.get(cacheKey) === fetchPromise) {
+                this._inFlight.delete(cacheKey);
+            }
         }
-
-        return fresh;
     }
 }
 

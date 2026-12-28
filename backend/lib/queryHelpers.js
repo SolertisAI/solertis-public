@@ -23,6 +23,19 @@ const RAG_NODE_DETAIL_FIELDS = 'id, slug, title, short_description, long_descrip
 // Proyección pública de `data_sources` para no-owners e invitados (excluye `error` y `sql_source_config`).
 const DATA_SOURCE_PUBLIC_FIELDS = 'id, type, name, description, url, concepts, source_id, status';
 
+// Proyecciones explícitas del dashboard (sin SELECT * ni secretos).
+const RAG_DASHBOARD_NODE_FIELDS = 'id, slug, title, short_description, long_description, structured_description, category, status, visibility, tags, stars, forks, db_engine, storage_tier, license, pricing_model, price_per_call, size_bytes, node_count, dimensions, top_k, is_competition, competition_prize, reward_pool_cents, created_at, updated_at, creator_id, parent_rag_id, accuracy, recall, entities, limitations, embedding_model, inference_model';
+
+const RAG_DASHBOARD_PUBLIC_CONFIG_FIELDS = 'id, inference_model, embedding_model, privacy_mode, adv_pricingModel:advanced->pricingModel, adv_pricePerCall:advanced->pricePerCall, adv_license:advanced->license, adv_isAgnostic:advanced->isAgnostic, adv_dailyChatLimitPerUser:advanced->dailyChatLimitPerUser, adv_ingestionProvider:advanced->ingestionModel->provider, adv_ingestionModel:advanced->ingestionModel->model';
+
+const TOOL_PUBLIC_CARD_FIELDS = 'id, name, description, status';
+
+const TOOL_OWNER_CARD_FIELDS = 'id, name, description, mcp_url, status';
+
+const EVALUATION_DASHBOARD_FIELDS = 'id, resource_id, evaluation_model_id, provider, model_name, faithfulness, answer_relevance, context_precision, context_recall, delta_q, total_test_cases, evaluated_at';
+
+const RAG_MCP_TOOL_CARD_FIELDS = 'rag_id, is_active, mcp_nodes(id, title, description, tool_name, tool_description, price_per_call_cents, creator_username, is_verified, runtime)';
+
 // Proyección canónica de rag_nodes para ejecución (inferencia, workers, MCP, RAGAS y poda)
 const RAG_NODE_EXECUTION_FIELDS = 'id, slug, title, creator_id, db_engine, storage_tier, top_k, embedding_model, dimensions, pricing_model, price_per_call';
 
@@ -57,6 +70,12 @@ module.exports = {
     RAG_NODE_SUMMARY,
     RAG_NODE_DETAIL_FIELDS,
     DATA_SOURCE_PUBLIC_FIELDS,
+    RAG_DASHBOARD_NODE_FIELDS,
+    RAG_DASHBOARD_PUBLIC_CONFIG_FIELDS,
+    TOOL_PUBLIC_CARD_FIELDS,
+    TOOL_OWNER_CARD_FIELDS,
+    EVALUATION_DASHBOARD_FIELDS,
+    RAG_MCP_TOOL_CARD_FIELDS,
     RAG_NODE_EXECUTION_FIELDS,
     RAG_CONFIG_SAFE,
     RAG_CONFIG_WITH_ADVANCED,

@@ -199,12 +199,11 @@ class Neo4jTenantRouter {
   async _cacheRouteEntry(entry) {
     if (!entry) return;
     try {
-      const serialized = JSON.stringify(entry);
       if (entry.slug) {
-        await this.redis.setEx(`${ROUTE_CACHE_PREFIX}${String(entry.slug).toLowerCase()}`, ROUTE_CACHE_TTL_SECONDS, serialized);
+        await this.redis.setEx(`${ROUTE_CACHE_PREFIX}${String(entry.slug).toLowerCase()}`, ROUTE_CACHE_TTL_SECONDS, entry);
       }
       if (entry.rag_id) {
-        await this.redis.setEx(`${ROUTE_CACHE_PREFIX}${String(entry.rag_id).toLowerCase()}`, ROUTE_CACHE_TTL_SECONDS, serialized);
+        await this.redis.setEx(`${ROUTE_CACHE_PREFIX}${String(entry.rag_id).toLowerCase()}`, ROUTE_CACHE_TTL_SECONDS, entry);
       }
     } catch (_) {
       // Non-fatal
@@ -217,7 +216,7 @@ class Neo4jTenantRouter {
     if (ragId) keys.push(`${ROUTE_CACHE_PREFIX}${String(ragId).toLowerCase()}`);
     if (keys.length > 0) {
       try {
-        await this.redis.del(...keys);
+        await this.redis.del(keys);
       } catch (_) {
         // Non-fatal
       }
