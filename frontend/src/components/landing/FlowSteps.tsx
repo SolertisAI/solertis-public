@@ -29,10 +29,30 @@ interface FlowConfig {
  * Soporta los 4 idiomas (`es`, `en`, `pt`, `zh`). Dejar aquí los enlaces definitivos.
  */
 export const YOUTUBE_GUIDE_URLS: Record<FlowKey, { es: string; en: string; pt: string; zh: string }> = {
-  "programador-ayuda": { es: "", en: "", pt: "", zh: "" },
-  "programador-monetizar": { es: "", en: "", pt: "", zh: "" },
-  "profesional-ayuda": { es: "", en: "", pt: "", zh: "" },
-  "profesional-monetizar": { es: "", en: "", pt: "", zh: "" },
+  "programador-ayuda": {
+    es: "https://youtu.be/MUIH2XfEO8k",
+    en: "https://youtu.be/MUIH2XfEO8k",
+    pt: "https://youtu.be/MUIH2XfEO8k",
+    zh: "https://youtu.be/MUIH2XfEO8k",
+  },
+  "programador-monetizar": {
+    es: "https://youtu.be/ugJHO9TEzuY",
+    en: "https://youtu.be/ugJHO9TEzuY",
+    pt: "https://youtu.be/ugJHO9TEzuY",
+    zh: "https://youtu.be/ugJHO9TEzuY",
+  },
+  "profesional-ayuda": {
+    es: "https://youtu.be/MUIH2XfEO8k",
+    en: "https://youtu.be/MUIH2XfEO8k",
+    pt: "https://youtu.be/MUIH2XfEO8k",
+    zh: "https://youtu.be/MUIH2XfEO8k",
+  },
+  "profesional-monetizar": {
+    es: "https://youtu.be/en0ByVp1p60",
+    en: "https://youtu.be/en0ByVp1p60",
+    pt: "https://youtu.be/en0ByVp1p60",
+    zh: "https://youtu.be/en0ByVp1p60",
+  },
 };
 
 // Backward-compat: si alguien apunta a un MP4/WebM local, se renderiza <video>.

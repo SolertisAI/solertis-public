@@ -37,10 +37,10 @@ export function Footer() {
               </svg>
             </a>
             <a
-              href="https://x.com/Solertis"
+              href="https://x.com/SolertisAI"
               target="_blank"
               rel="noopener noreferrer"
-              title="X @Solertis"
+              title="X @SolertisAI"
               aria-label="Página de X (Twitter) Solertis"
               data-clarity-label="footer-btn-x-twitter"
               className="text-white/40 hover:text-[#00f2ff] hover:bg-[#00f2ff]/10 border border-transparent hover:border-[#00f2ff]/30 rounded-lg p-1 transition-all inline-flex items-center justify-center"
