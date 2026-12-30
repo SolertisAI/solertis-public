@@ -81,11 +81,20 @@ class ControlInvocarHerramientaMCP {
       ssrfValidator: options.ssrfValidator || null,
     });
 
-    if (outcome.billingResult.creatorEarningsCents > 0) {
+    if (outcome.billingResult.creatorEarningsCents > 0 && outcome.billingResult.settled !== false) {
       await this.encolarPayoutCreador(
         outcome.node,
         outcome.billingResult.usageLogId,
         outcome.billingResult.creatorEarningsCents
+      );
+    } else if (outcome.billingResult.creatorEarningsCents > 0 && outcome.billingResult.settled === false) {
+      this.logger.warn(
+        {
+          mcpNodeId: outcome.node?.id,
+          usageLogId: outcome.billingResult.usageLogId,
+          currentStatus: outcome.billingResult.currentStatus || null,
+        },
+        '[control_InvocarHerramientaMCP] Payout MCP omitido: el hold expiró o fue reembolsado antes de liquidar'
       );
     }
 
@@ -112,11 +121,20 @@ class ControlInvocarHerramientaMCP {
       rateLimiter: options.rateLimiter || null,
     });
 
-    if (outcome.billingResult.creatorEarningsCents > 0) {
+    if (outcome.billingResult.creatorEarningsCents > 0 && outcome.billingResult.settled !== false) {
       await this.encolarPayoutCreador(
         outcome.node,
         outcome.billingResult.usageLogId,
         outcome.billingResult.creatorEarningsCents
+      );
+    } else if (outcome.billingResult.creatorEarningsCents > 0 && outcome.billingResult.settled === false) {
+      this.logger.warn(
+        {
+          mcpNodeId: outcome.node?.id,
+          usageLogId: outcome.billingResult.usageLogId,
+          currentStatus: outcome.billingResult.currentStatus || null,
+        },
+        '[control_InvocarHerramientaMCP] Payout MCP omitido (RAG): el hold expiró o fue reembolsado antes de liquidar'
       );
     }
 

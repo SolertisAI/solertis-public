@@ -51,7 +51,7 @@ flowchart TD
 Si detectas lentitud extrema, alertas `502/503` o un pico viral en tiempo real, ejecuta **exactamente en este orden** (no requiere programar ni hacer deploy de código):
 
 ### Minuto 0–1: Diagnóstico Rápido en Terminal (30 segundos)
-Ejecutar desde `<REPO_ROOT>`:
+Ejecutar desde `prototipo/`:
 
 ```bash
 # 1. Salud y latencia de la API en producción

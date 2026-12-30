@@ -57,8 +57,8 @@ describe('CypherGeneratorService — Validation', () => {
       expect(isReadOnly('CALL apoc.periodic.iterate("MATCH (n) RETURN n", "DETACH DELETE n", {})')).toBe(false);
     });
 
-    test('CALL db.labels() is allowed', () => {
-      expect(isReadOnly('CALL db.labels()')).toBe(true);
+    test('CALL db.labels() is rejected', () => {
+      expect(isReadOnly('CALL db.labels()')).toBe(false);
     });
 
     test('EXPLAIN is rejected', () => {

@@ -23,6 +23,7 @@
 const defaultSupabase = require('../../lib/supabase');
 const { CryptoService: defaultCrypto } = require('../../lib/crypto');
 const defaultLogger = require('../../lib/logger');
+const { invalidateInferenceContext } = require('../../lib/inferenceContextCache');
 const AuditLogService = require('../AuditLogService');
 
 const DEFAULT_PAGE_SIZE = 500;
@@ -305,6 +306,7 @@ class KeyRotationWorker {
         stats.errors.push({ id: row.id, rag_id: row.rag_id, reasons: [error.message] });
       } else {
         stats.updated += 1;
+        invalidateInferenceContext(row.rag_id);
       }
     }
   }

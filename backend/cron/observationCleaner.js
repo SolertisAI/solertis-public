@@ -11,9 +11,9 @@
  */
 
 const ObservationRepository = require('../repositories/ObservationRepository');
+const MaintenanceRepository = require('../repositories/MaintenanceRepository');
 const logger = require('../lib/logger');
 
-const DRY_RUN_DEFAULT = process.env.DRY_RUN === 'true';
 const DEFAULT_PAYLOAD_TTL_DAYS = parseInt(process.env.OBSERVATION_PAYLOAD_TTL_DAYS, 10) || 7;
 const DEFAULT_PURGE_TTL_DAYS = parseInt(process.env.OBSERVATION_PURGE_TTL_DAYS, 10) || 90;
 const DEFAULT_BATCH_SIZE = parseInt(process.env.OBSERVATION_PURGE_BATCH_SIZE, 10) || 500;
@@ -21,14 +21,14 @@ const DEFAULT_BATCH_SIZE = parseInt(process.env.OBSERVATION_PURGE_BATCH_SIZE, 10
 async function run(options = {}) {
   const payloadTtlDays = options.payloadTtlDays ?? DEFAULT_PAYLOAD_TTL_DAYS;
   const purgeTtlDays = options.purgeTtlDays ?? DEFAULT_PURGE_TTL_DAYS;
-  const dryRun = options.dryRun ?? DRY_RUN_DEFAULT;
+  const dryRun = options.dryRun ?? (process.env.DRY_RUN === 'true');
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
 
   const now = Date.now();
   const truncateCutoff = new Date(now - payloadTtlDays * 86400000);
   const purgeCutoff = new Date(now - purgeTtlDays * 86400000);
 
-  logger.info({ dryRun, payloadTtlDays, purgeTtlDays }, '[ObservationCleaner] Inicio');
+  logger.info({ dryRun, payloadTtlDays, purgeTtlDays, batchSize }, '[ObservationCleaner] Inicio');
 
   if (dryRun) {
     const truncated = await ObservationRepository.countTruncatablePayloads(truncateCutoff);
@@ -36,23 +36,12 @@ async function run(options = {}) {
     return { truncated, deleted, dryRun: true };
   }
 
-  let totalTruncated = 0;
-  let hasMore = true;
-  while (hasMore) {
-    const res = await ObservationRepository.truncatePayloadsBefore(truncateCutoff, batchSize);
-    totalTruncated += res.affected;
-    hasMore = res.affected >= batchSize;
-  }
+  const result = await MaintenanceRepository.purgeExpiredOperationalData(batchSize);
+  const truncated = Number(result?.observation_records_truncated || 0);
+  const deleted = Number(result?.observation_records_deleted || 0);
 
-  let totalDeleted = 0;
-  hasMore = true;
-  while (hasMore) {
-    const res = await ObservationRepository.purgeBefore(purgeCutoff, batchSize);
-    totalDeleted += res.affected;
-    hasMore = res.affected >= batchSize;
-  }
-
-  return { truncated: totalTruncated, deleted: totalDeleted, dryRun: false };
+  logger.info({ truncated, deleted, dryRun: false }, '[ObservationCleaner] Completado vía MaintenanceRepository');
+  return { truncated, deleted, dryRun: false };
 }
 
 if (require.main === module) {

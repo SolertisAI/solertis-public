@@ -45,6 +45,7 @@ relacionado con
 - **Modelo *Show-Once*:** El valor plano `sk-rag-...` nunca se almacena en BD ni se vuelve a exponer en `GET`; solo se persiste `api_key_hash` (SHA-256) y `api_key_prefix`.
 - **Invalidación distribuida inmediata:** Toda revocación ejecuta `softRevoke` y borra la entrada en `RedisCache` para evitar ventanas de 60 s de aceptación en otras réplicas.
 - **Sin borrado físico:** `status = 'revoked'` preserva integridad referencial con `api_key_usage_logs` y `mcp_sessions`.
+- **Precedencia de Identidad Sellada (Fase 1, 2026-12-30 — `D01`):** `control_GestionarApiKeysConsumo` estandarizado a precedencia `req.user?.id || req.user?.sub` sobre el objeto sellado de `authorize.js`, cerrando cualquier suplantación vía `user_metadata.sub`.
 
 ---
 

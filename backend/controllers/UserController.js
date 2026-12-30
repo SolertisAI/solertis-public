@@ -7,6 +7,10 @@
  */
 
 const controlPerfilGdpr = require("../controls/control_GestionarPerfilYPrivacidadGDPR");
+const userRepository = require("../repositories/UserRepository");
+const ragNodeRepository = require("../repositories/RagNodeRepository");
+const { sanitizeRagNode } = require("../services/RagSanitizer");
+const { extractOptionalUserId } = require("../lib/securityHelpers");
 
 function extractClientIp(req) {
   return req.ip || req.headers?.["x-forwarded-for"] || req.socket?.remoteAddress || null;
@@ -25,6 +29,35 @@ class UserController {
       if (error.message === "Usuario no encontrado") {
         error.statusCode = 404;
       }
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/users/:username/rags — listado ligero y seguro de RAGs del perfil.
+   * Expone RAGs privados únicamente cuando el viewer autenticado es el dueño del perfil.
+   */
+  async getUserRags(req, res, next) {
+    try {
+      const { username } = req.params;
+      const profileUser = await userRepository.findByUsername(username);
+      if (!profileUser) {
+        const err = new Error("Usuario no encontrado");
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const viewerUserId = await extractOptionalUserId(req);
+      const includePrivate = Boolean(viewerUserId && viewerUserId === profileUser.id);
+      const rows = await ragNodeRepository.findByCreatorId(profileUser.id, { includePrivate });
+      const rags = rows.map((row) => {
+        const sanitized = sanitizeRagNode(row, { isOwner: includePrivate });
+        sanitized.tools = (sanitized.tools || []).filter((t) => t.status === "PROMOTED");
+        return sanitized;
+      });
+
+      res.status(200).json({ rags });
+    } catch (error) {
       next(error);
     }
   }

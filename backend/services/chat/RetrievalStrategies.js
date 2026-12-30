@@ -80,8 +80,6 @@ class VectorRetrievalStrategy extends IContextRetrievalStrategy {
         );
 
     const computeContext = async () => {
-      try { await store.verifyConnection(credentials); } catch (_) { /* best-effort */ }
-
       const vectorResult = await store.retrieveContext(credentials, embedding, rag.id, topK, message);
       const contexts = vectorResult?.contexts || [];
       const nodeIds = vectorResult?.nodeIds || [];

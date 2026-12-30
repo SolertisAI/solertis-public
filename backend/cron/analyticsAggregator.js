@@ -4,17 +4,26 @@
  * Corre diariamente: agrega user_monthly_revenue y refresca materialized views.
  *
  * Uso:
- *   node cron/analyticsAggregator.js              # dry run
- *   DRY_RUN=false node cron/analyticsAggregator.js # ejecuta
+ *   node cron/analyticsAggregator.js             # ejecuta
+ *   DRY_RUN=true node cron/analyticsAggregator.js # dry run
  */
 
 const supabase = require('../lib/supabase');
 const logger = require('../lib/logger');
+const maintenanceRepository = require('../repositories/MaintenanceRepository');
 
-const DRY_RUN = process.env.DRY_RUN !== 'false';
+const REFRESHABLE_MATERIALIZED_VIEWS = [
+  'mv_monthly_revenue',
+  'mv_monthly_kpis_by_type',
+];
 
-async function aggregateUserMonthlyRevenue() {
-  logger.info({ dryRun: DRY_RUN }, 'Aggregating user monthly revenue');
+function resolveDryRun(options = {}) {
+  return options.dryRun ?? (process.env.DRY_RUN === 'true');
+}
+
+async function aggregateUserMonthlyRevenue(options = {}) {
+  const dryRun = resolveDryRun(options);
+  logger.info({ dryRun }, 'Aggregating user monthly revenue');
 
   // Aggregate transactions per user per month
   const { data: tx, error } = await supabase
@@ -35,9 +44,9 @@ async function aggregateUserMonthlyRevenue() {
   }
 
   const records = Object.values(monthly);
-  logger.info({ records: records.length, dryRun: DRY_RUN }, 'Aggregated monthly revenue');
+  logger.info({ records: records.length, dryRun }, 'Aggregated monthly revenue');
 
-  if (DRY_RUN) return records;
+  if (dryRun) return records;
 
   // Upsert in batches
   const batchSize = 100;
@@ -48,40 +57,33 @@ async function aggregateUserMonthlyRevenue() {
       .upsert(batch.map(r => ({
         user_id: r.user_id,
         year_month: r.year_month,
-        revenue_cents: r.revenue_cents,
+        revenue_cents: Math.round(r.revenue_cents),
         transactions_count: r.count,
       })), { onConflict: 'user_id, year_month' });
     if (upsertError) logger.error(upsertError, 'Batch upsert failed');
   }
 }
 
-async function refreshMaterializedViews() {
-  logger.info({ dryRun: DRY_RUN }, 'Refreshing materialized views');
-  if (DRY_RUN) return;
+async function refreshMaterializedViews(options = {}) {
+  const dryRun = resolveDryRun(options);
+  logger.info({ dryRun }, 'Refreshing materialized views');
+  if (dryRun) return;
 
-  for (const view of ['mv_monthly_revenue', 'mv_monthly_kpis_by_type', 'mv_active_resources']) {
-    const { error } = await supabase.rpc('refresh_materialized_view', { view_name: view });
-    if (error) {
-      logger.warn({ view, error }, 'Could not refresh MV via RPC; running fallback probe');
-      const { error: fallbackError } = await supabase.from(view).select('count').limit(1).maybeSingle();
-      if (fallbackError) logger.warn({ view, error: fallbackError }, 'Could not refresh MV');
-    } else {
-      logger.info({ view }, 'Materialized view refreshed');
+  for (const viewName of REFRESHABLE_MATERIALIZED_VIEWS) {
+    try {
+      await maintenanceRepository.refreshMaterializedView(viewName);
+      logger.info({ view: viewName }, 'Materialized view refreshed');
+    } catch (error) {
+      logger.warn({ view: viewName, err: error }, 'Could not refresh MV via RPC');
     }
   }
 }
 
-const mcpLogCleaner = require('./mcpLogCleaner');
-
-async function run() {
-  logger.info({ dryRun: DRY_RUN }, 'Analytics aggregator started');
-  await aggregateUserMonthlyRevenue();
-  await refreshMaterializedViews();
-  try {
-    await mcpLogCleaner.run({ dryRun: DRY_RUN });
-  } catch (cleanErr) {
-    logger.warn({ err: cleanErr }, 'Fallo el proceso de limpieza de mcp_usage_log dentro de AnalyticsAggregator');
-  }
+async function run(options = {}) {
+  const dryRun = resolveDryRun(options);
+  logger.info({ dryRun }, 'Analytics aggregator started');
+  await aggregateUserMonthlyRevenue({ dryRun });
+  await refreshMaterializedViews({ dryRun });
   logger.info('Analytics aggregator finished');
 }
 
@@ -92,4 +94,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, aggregateUserMonthlyRevenue };
+module.exports = { run, aggregateUserMonthlyRevenue, refreshMaterializedViews };

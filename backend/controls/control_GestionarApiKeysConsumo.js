@@ -121,7 +121,7 @@ class ControlGestionarApiKeysConsumo {
   handleList = async (req, res, next) => {
     try {
       const { id } = req.params;
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       if (!userId) {
         const error = new Error('Usuario no autenticado.');
         error.statusCode = 401;
@@ -138,7 +138,7 @@ class ControlGestionarApiKeysConsumo {
   handleCreate = async (req, res, next) => {
     try {
       const { id } = req.params;
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       if (!userId) {
         const error = new Error('Usuario no autenticado.');
         error.statusCode = 401;
@@ -156,7 +156,7 @@ class ControlGestionarApiKeysConsumo {
   handleRevoke = async (req, res, next) => {
     try {
       const { id, keyId } = req.params;
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       if (!userId) {
         const error = new Error('Usuario no autenticado.');
         error.statusCode = 401;

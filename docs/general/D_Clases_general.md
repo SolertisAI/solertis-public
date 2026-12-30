@@ -2,9 +2,9 @@
 
 > **Contenido:** [1. Diagrama de Clases (UML en Mermaid)](#1-diagrama-de-clases-uml-en-mermaid) · [Enlaces Relacionados](#2-enlaces-relacionados)
 
-> **Última actualización:** 2026-12-10 — Incorpora el **Plan Maestro v3 (M1–M7)** (`LLMHelper` con ciclo de vida ONNX `acquireEdgePipeline`/`releaseEdgePipelines` y `formatEdgeEmbeddingInput`, `ElevatedState.onEnter(governor, ctx)`, `SignalRepository.createBatch` vía RPC `atomic_upsert_utility_signals`, `PruningSuggestionObserver` con `enqueueJob`, `control_EvaluarRagasPodarGrafo.createDefaultEvaluator(deps)`, `GraphPruningRepository.createSuggestion(..., totalDatoNodes)` y `CypherRetrievalStrategy` con `onRetrievalMeta`), además de Fase 9 (Ruteo Multi-Tenant `aura_personal` / `render_community` / `owner_byodb`, `CommunityRagWaitlist`, `MandatoryRagScopeWrapper`, `AuraHeartbeatCron` cada **36h**), los servicios transversales (`RagExecutionContext` y `EmbeddingConfigResolver`) y el Subsistema GoF Strategy de Ingesta Multi-Formato y Curación Masiva.
+> **Última actualización:** 2026-12-30 — Incorpora **Fase 4 Final (`D17`–`D22`)** (`AnalyticsRepository` + RPC `get_admin_dashboard_snapshot`, `inferenceContextCache` RAM-only, micro-caché JWT `<= 30s` excluyendo `AdminAuthProxy`, `AppError` en `backend/lib/errors.js`, `edgeOnnxEngine.js`, `workers/handlers/`, `modelRegistry.json` + sync script, `serverApi.ts`/SEO), **Plan Maestro v3 (M1–M7)** (`LLMHelper` con ciclo de vida ONNX `acquireEdgePipeline`/`releaseEdgePipelines` y `formatEdgeEmbeddingInput`, `ElevatedState.onEnter(governor, ctx)`, `SignalRepository.createBatch` vía RPC `atomic_upsert_utility_signals`, `PruningSuggestionObserver` con `enqueueJob`, `control_EvaluarRagasPodarGrafo.createDefaultEvaluator(deps)`, `GraphPruningRepository.createSuggestion(..., totalDatoNodes)` y `CypherRetrievalStrategy` con `onRetrievalMeta`), además de Fase 9 (Ruteo Multi-Tenant `aura_personal` / `render_community` / `owner_byodb`, `CommunityRagWaitlist`, `MandatoryRagScopeWrapper`, `AuraHeartbeatCron` cada **36h**), los servicios transversales (`RagExecutionContext` y `EmbeddingConfigResolver`) y el Subsistema GoF Strategy de Ingesta Multi-Formato y Curación Masiva.
 
-Este documento presenta el **Modelo del Dominio** y el **Diagrama de Clases UML** de **Solertis**, mapeado desde el esquema real en producción de Supabase (**65 tablas reales en `public`** [58 con `CREATE TABLE` + 7 preexistentes] + **4 vistas materializadas** + **54 RPCs invocables**), el catálogo de entidades `domain/DomainEntities.js` y `domain/CommunityEntities.js`, los servicios multi-tenant/Strategy de `backend/services/` y el modelo de grafo Neo4j (`:Fuente`/`:Dato`/`:Concepto`).
+Este documento presenta el **Modelo del Dominio** y el **Diagrama de Clases UML** de **Solertis**, mapeado desde el esquema real en producción de Supabase (**65 tablas reales en `public`** [58 con `CREATE TABLE` + 7 preexistentes] + **2 vistas materializadas activas** [`mv_monthly_revenue`, `mv_monthly_kpis_by_type`, más `kpi_monthly_projections`] + **58 RPCs invocables**), el catálogo de entidades `domain/DomainEntities.js` y `domain/CommunityEntities.js`, los servicios multi-tenant/Strategy de `backend/services/` y el modelo de grafo Neo4j (`:Fuente`/`:Dato`/`:Concepto`).
 
 > **Correcciones de esquema (actualizadas)**: el balance de usuario es `users.credits` (no existe tabla `wallet`); los benchmarks viven en `rag_configs.benchmarks` JSONB (no existe `benchmark_datasets`); las evaluaciones son `rag_evaluation_models`/`rag_evaluation_results`; los notebooks se reutilizan en `rag_scripts`; el log de MCP es `mcp_usage_log` (singular); `tools.headers` y `Tool.promoteTool()` fueron eliminados (`DT11`/`DT14`, usando `tools.headers_enc`).
 
@@ -609,6 +609,32 @@ classDiagram
         +onRetrievalMeta(meta)
     }
 
+    %% Fase 4 Final (D17-D22): Escalabilidad, Fachadas y Caché RAM Local
+    class AnalyticsRepository {
+        <<repository>>
+        +getAdminDashboardSnapshot(months, startupMonths)
+    }
+
+    class inferenceContextCache {
+        <<cache>>
+        +get(key)
+        +set(key, ragConfig, ragNode)
+        +invalidate(ragId)
+    }
+
+    class AppError {
+        <<error>>
+        +String code
+        +Integer statusCode
+    }
+
+    class edgeOnnxEngine {
+        <<service>>
+        +acquireEdgePipeline(modelName)
+        +releaseEdgePipelines()
+        +formatEdgeEmbeddingInput(text, modelName, role)
+    }
+
     %% Relaciones
     User "1" -- "*" RagNode : crea
     User "1" -- "*" McpNode : publica
@@ -679,6 +705,10 @@ classDiagram
     PruningSuggestionObserver ..> RagEvaluationResult : vincula_evaluationResultId
     GraphPruningRepository ..> RagEvaluationResult : persiste_totalDatoNodes
     CypherRetrievalStrategy ..> RagExecutionContext : fallback_con_onRetrievalMeta
+    AnalyticsRepository ..> CompanyTreasury : snapshot_rpc_read_only
+    inferenceContextCache ..> RagConfig : ram_local_sin_redis_enc
+    inferenceContextCache ..> RagNode : ram_local_sin_redis_enc
+    LLMHelper ..> edgeOnnxEngine : delega_onnx_e5
 ```
 
 ---
@@ -688,6 +718,6 @@ classDiagram
 - [General](General.md): Visión general de la plataforma.
 - [D_Componentes_Global](D_Componentes_Global.md) y [D_Componentes_Detallado](D_Componentes_Detallado.md): Arquitectura de componentes.
 - [D_Despliegue_Global](D_Despliegue_Global.md): Infraestructura de despliegue (Vercel, Render, Supabase, Upstash Redis, Neo4j).
-- [D_Entidad_Relacion](D_entidad_Relacion/D_Entidad_Relacion.md): Modelo entidad-relación (65 tablas reales en `public`, 4 vistas materializadas, 54 RPCs invocables).
+- [D_Entidad_Relacion](D_entidad_Relacion/D_Entidad_Relacion.md): Modelo entidad-relación (65 tablas reales en `public`, 2 vistas materializadas activas + `kpi_monthly_projections`, 58 RPCs invocables).
 - [Maquinas_de_Estados](Maquinas_de_Estados.md): Estados GoF de Campañas y `SystemHealthGovernor`.
 

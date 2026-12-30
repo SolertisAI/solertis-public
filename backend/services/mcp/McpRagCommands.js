@@ -126,7 +126,6 @@ class SearchContextCommand extends IMcpToolCommand {
         );
 
     const store = this.getVectorStore(dbEngine);
-    await store.verifyConnection(storeCredentials).catch(() => {});
 
     const computeContext = async () => {
       const result = await store.retrieveContext(storeCredentials, embedding, ctx.ragId, topK, query);

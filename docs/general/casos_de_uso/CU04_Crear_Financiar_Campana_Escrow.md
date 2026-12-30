@@ -18,7 +18,7 @@ relacionado con
   - Saldo suficiente en `users.credits` para cubrir `prizePool`.
 - **Flujo Principal**:
   1. `CampaignUI` envía `POST /api/campaigns` con `{ ragId, startDate, endDate, prizePool }`.
-  2. `ipPreLimiter` y `Middleware.requireAuth` validan el límite por IP y el JWT.
+  2. `ipPreLimiter`, el rate limiter por usuario (`10 req / 15 min` en `POST /api/campaigns`) y `Middleware.requireAuth` validan límites y JWT; se verifica `Number.isFinite(prizePool) && prizePool > 0 && prizePool <= 10_000_000` y `startDate < endDate`.
   3. `control_GestionarCampanaEscrow` verifica propiedad del RAG, ausencia de campañas activas y crea la campaña en estado `inactive` (`InactiveCampaignState`).
   4. `LockCampaignFundsCommand` ejecuta `rpcAtomicLockCampaignFunds`, transiciona a `ActiveCampaignState` y `RagCompetitionBadgeObserver` activa `is_competition` en `RagNode`.
   5. Al expirar (`CampaignReconciliationService` cada 5 min vía `get_reconcilable_campaigns()`), transiciona a `EvaluatingCampaignState` y `ReevaluationJobObserver` encola `reevaluate-campaign` (*zero-secrets*) con `wake()`.
@@ -29,6 +29,8 @@ relacionado con
 
 | Condición | Comportamiento / Código |
 | :--- | :--- |
+| `prizePool` no finito / `<= 0` / `> 10_000_000` o `startDate >= endDate` | `400 Bad Request` (validación estricta previa al bloqueo de fondos) |
+| Rate limiter por usuario excedido en `POST /api/campaigns` (`> 10 req / 15 min`) | `429 Too Many Requests` |
 | Pre-limiter IP excedido (>300 req/min) | `429 Too Many Requests` antes de `authorize()` |
 | Usuario distinto del creador del RAG | `403 Forbidden` |
 | Saldo insuficiente en `rpcAtomicLockCampaignFunds` | Rollback (elimina campaña `inactive`) y retorna `400` / `500` |
@@ -40,13 +42,14 @@ relacionado con
   - Reparto proporcional por $\Delta Q$ con `Math.floor` y remanente (*dust*) devuelto al creador.
   - Política *Zero-Secrets* en `job_queue`: `reevaluate-campaign` solo serializa `{ campaignId, ragId }`.
   - Idempotencia de retenciones mediante `escrow_holds.idempotency_key` y outbox financiero (`financial_events_outbox`).
+  - **Validación Estricta, Rate Limit y Fallo Cerrado en Escrow (Fase 3, `D07`/`D09`, 2026-12-30):** `POST /api/campaigns` exige `Number.isFinite(prizePool) && prizePool > 0 && prizePool <= 10_000_000` y `startDate < endDate` (`400`) bajo un rate limiter por usuario de **`10 req / 15 min`**. Se eliminan los fallbacks JS no atómicos en `EscrowRepository.settleHold`/`refundHold` y `EscrowReconciliationService.refundHoldFallback` (política *fail-closed* fuera de `NODE_ENV === 'test'` ante errores `42883`/`PGRST202`).
 
 ---
 
 ## 2. Contrato de Interfaz (API / Trigger)
 
 - **Endpoints / Triggers**:
-  - `POST /api/campaigns` (creación y bloqueo de fondos).
+  - `POST /api/campaigns` (creación y bloqueo de fondos; rate limiter por usuario `10 req / 15 min`).
   - `POST /api/campaigns/:id/settle` (liquidación manual/forzada si aplica).
   - Triggers internos: `CampaignReconciliationService` (cada 5 min / 300 s), `JobQueueService` (`reevaluate-campaign`), `FinancialOutboxWorker` (`claim_outbox_event_atomic`, `p_batch_size=10`).
 - **Entrada Clave**: `{ ragId, startDate, endDate, prizePool }`.
@@ -66,12 +69,12 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 
 ## 3. Patrones de Diseño GoF (Gamma) Aplicados
 
-En la implementación actual (`CampaignController.js`, `CampaignService.js`, `CampaignReconciliationService.js`, `CampaignSettlementCalculator.js` y `EscrowReconciliationService.js`), la máquina de estados `active -> evaluating -> settling -> ended` se gestiona mediante comparaciones directas de strings (`status IN (...)`), la lógica de reparto está acoplada a un método estático único y los efectos colaterales (actualizar `rag_nodes`, enviar notificaciones, encolar reevaluación) están incrustados dentro de `CampaignService`. Se aplican los siguientes patrones GoF:
+En la implementación vigente (`control_GestionarCampanaEscrow.js` junto a `services/campaign/{CampaignStates,DeltaQProportionalDustRefundStrategy,CampaignObservers,EscrowCommands}.js`, tras el retiro del wrapper `CampaignSettlementCalculator.js` en L4), se reemplazan las comparaciones directas de strings y el método estático único por los siguientes patrones GoF:
 
 | Patrón GoF | Categoría | Responsabilidad arquitectónica que resuelve | Aplicación en la arquitectura actual |
 | :--- | :--- | :--- | :--- |
 | **State** | Comportamiento | Las transiciones `inactive -> active -> evaluating -> settling -> ended` se validan con consultas SQL dispersas (`in('status', ['active', 'evaluating'])`) y strings literales en `CampaignService` y `CampaignReconciliationService`. | **`ICampaignState`** con estados concretos **`InactiveCampaignState`**, **`ActiveCampaignState`**, **`EvaluatingCampaignState`**, **`SettlingCampaignState`** y **`EndedCampaignState`**. Cada estado encapsula `canLockFunds()`, `canEvaluate()`, `canSettle()` y `transitionTo(...)`, evitando transiciones ilegales. |
-| **Strategy** | Comportamiento | `CampaignSettlementCalculator.calculate()` fija una única fórmula rígida (proporcional por `delta_q` con `Math.floor` y dust al `refund`), acoplando `CampaignService` a una sola política de incentivos. | **`ISettlementStrategy`** implementada por **`DeltaQProportionalDustRefundStrategy`** (mantiene la fórmula actual por $\Delta Q$ entero y remanente al creador), permitiendo incorporar nuevas políticas (p. ej. *Top-K* o bonos mínimos) sin modificar `control_GestionarCampanaEscrow`. |
+| **Strategy** | Comportamiento | El antiguo `CampaignSettlementCalculator.calculate()` *(retirado en L4)* fijaba una única fórmula rígida (proporcional por `delta_q` con `Math.floor` y dust al `refund`), acoplando `CampaignService` a una sola política de incentivos. | **`ISettlementStrategy`** implementada por **`DeltaQProportionalDustRefundStrategy`** (mantiene la fórmula actual por $\Delta Q$ entero y remanente al creador), permitiendo incorporar nuevas políticas (p. ej. *Top-K* o bonos mínimos) sin modificar `control_GestionarCampanaEscrow`. |
 | **Observer** | Comportamiento | `CampaignService` y `CampaignReconciliationService` ejecutan directamente efectos colaterales (actualizar `rag_nodes.is_competition`, insertar `notifications`, encolar `reevaluate-campaign`), violando el principio de responsabilidad única. | **`ICampaignLifecycleObserver`** con observadores concretos **`RagCompetitionBadgeObserver`** (actualiza `is_competition` y `competition_prize`), **`PayoutNotificationObserver`** (emite notificaciones `payout`) y **`ReevaluationJobObserver`** (encola `reevaluate-campaign` con payload *zero-secrets* `{ campaignId, ragId }` al entrar en `EvaluatingCampaignState`). |
 | **Command** | Comportamiento | La reconciliación periódica de campañas y escrows expirados (`CampaignReconciliationService` y `EscrowReconciliationService`) mezcla la detección de expiración con la ejecución y reintentos de fallback. | **`IEscrowCommand`** encapsula operaciones atómicas idempotentes como **`LockCampaignFundsCommand`**, **`SettleCampaignCommand`** (que tras `rpcAtomicSettleCampaign` despierta **`FinancialOutboxWorker`** vía `wake()`) y **`RefundExpiredHoldCommand`** (con `idempotency_key` en `escrow_holds`). La detección periódica se ejecuta cada **5 min (`300 s`)** con **1 `SELECT` consolidado** en `control_GestionarCampanaEscrow` y particionado en memoria sin `.or()` PostgREST. En frontera HTTP, **`ipPreLimiter`** protege `/api` (300 req/min por IP antes de `authorize()`) y, cuando la campaña nace junto a un nodo RAG, se despierta **`RagSyncOutboxWorker`** (`wake()`). |
 
@@ -690,7 +693,7 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Bloqueo de fondos de campaña** (`atomic_lock_campaign_funds` sobre `users`, `campaigns`, `transactions`) | Nivel de **fila** (`SELECT ... FOR UPDATE` ordenado por `id` sobre billetera y campaña) | **Read Committed** (default PostgreSQL) | **Fuerte (Strong)** | **Síncrona / Estricta (Strict)** (WAL PostgreSQL) | **Atómica (RPC)**: descuenta `users.credits`, fija `locked_pool` y registra asiento en `transactions` en 1 transacción; ante fallo, compensación elimina la campaña `inactive`. |
 | **Liquidación proporcional por $\Delta Q$ y *dust*** (`atomic_settle_campaign` sobre `campaigns`, `users`, `transactions`, `financial_events_outbox`) | Nivel de **fila** (`SELECT ... FOR UPDATE` ordenado por `id` en cuentas de contribuidores y creador para evitar *deadlocks*) | **Read Committed** | **Fuerte (Strong)** en saldos/ledger; **Eventual (Eventual)** en proyección de eventos vía `financial_events_outbox` | **Síncrona / Estricta (Strict)** (WAL PostgreSQL) | **Atómica (RPC)**: abona repartos + reembolso de *dust*, cierra campaña (`ended`) e inserta evento en `financial_events_outbox` todo-o-nada. |
-| **Retenciones y reembolsos de escrow** (`atomic_create_escrow_hold`, `atomic_refund_escrow_hold`) | Nivel de **fila** (`SELECT ... FOR UPDATE` + índice `UNIQUE` en `escrow_holds.idempotency_key`) | **Read Committed** | **Fuerte (Strong)** | **Síncrona / Estricta (Strict)** (WAL PostgreSQL) | **Atómica e idempotente (RPC)**: evita doble débito o doble reembolso ante reintentos concurrentes. |
+| **Retenciones y reembolsos de escrow** (`atomic_create_escrow_hold`, `atomic_refund_escrow_hold`) | Nivel de **fila** (`SELECT ... FOR UPDATE` + índice `UNIQUE` en `escrow_holds.idempotency_key`) | **Read Committed** | **Fuerte (Strong)** | **Síncrona / Estricta (Strict)** (WAL PostgreSQL) | **Atómica e idempotente (RPC)**: evita doble débito o doble reembolso ante reintentos concurrentes. Sin fallbacks JS no atómicos en `EscrowRepository.settleHold`/`refundHold` ni `EscrowReconciliationService.refundHoldFallback` (*fail-closed* fuera de `NODE_ENV === 'test'` + `42883`/`PGRST202`). |
 | **Reconciliación y drenaje Outbox** (`get_reconcilable_campaigns`, `claim_outbox_event_atomic`, `job_queue`) | Nivel de **fila** (`SELECT ... FOR UPDATE SKIP LOCKED` al reclamar lotes `p_batch_size = 10` en `FinancialOutboxWorker` y `JobQueueService`) | **Read Committed** | **Eventual (Eventual)** (outbox financiero y reevaluación asíncrona) | **Síncrona / Estricta (Strict)** (WAL PostgreSQL) | **Atómica por lote/job**: cada evento/job se reclama una sola vez sin bloqueo mutuo entre workers. |
 | **Pre-limitador y rate limiters HTTP** (`ipPreLimiter`, `create-rag`, `action`, `paypal`) | **Sin bloqueo BD** (script Lua atómico `INCR` + `EXPIRE` en Redis / memoria local) | N/A (No SQL) | **Eventual (Eventual)** (TTL ventana fija) | **En Memoria (No Durability)** (Upstash `Eviction: ON` / LRU local) | **Atómica por comando**: evaluación e incremento en 1 RTT Lua. |
 

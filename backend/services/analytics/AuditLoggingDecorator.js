@@ -9,20 +9,53 @@
 
 const defaultAuditLogService = require('../AuditLogService');
 const defaultLogger = require('../../lib/logger');
+const { BoundedLruMap } = require('../../lib/boundedLruMap');
+
+const DEFAULT_READ_AUDIT_DEDUP_MS = 300_000;
 
 class AuditLoggingDecorator {
   /**
    * @param {object} wrapped - Instancia que implementa `IAdminOperations` (ej. `control_AuditarFinanzasYTesoreria`)
    * @param {object} [auditSvc] - Instancia de `AuditLogService`
    * @param {object} [logger]
+   * @param {object} [options]
+   * @param {number} [options.readAuditDedupMs] - Ventana de deduplicación de lecturas GET en ms (default 300000 en prod, 0 en test)
    */
-  constructor(wrapped, auditSvc = defaultAuditLogService, logger = defaultLogger) {
+  constructor(wrapped, auditSvc = defaultAuditLogService, logger = defaultLogger, options = {}) {
     if (!wrapped) {
       throw new Error('AuditLoggingDecorator requiere una instancia wrapped de IAdminOperations');
     }
     this.wrapped = wrapped;
     this.auditSvc = auditSvc || defaultAuditLogService;
     this.logger = logger || defaultLogger;
+    this.readAuditDedupMs =
+      options && options.readAuditDedupMs !== undefined
+        ? Math.max(0, Number(options.readAuditDedupMs) || 0)
+        : process.env.NODE_ENV === 'test'
+          ? 0
+          : DEFAULT_READ_AUDIT_DEDUP_MS;
+    this._readAuditDedup = new BoundedLruMap({
+      maxSize: 500,
+      ttlMs: this.readAuditDedupMs > 0 ? this.readAuditDedupMs : DEFAULT_READ_AUDIT_DEDUP_MS,
+    });
+  }
+
+  _recordReadAudit(authCtx = {}, action, resourceId = null, metadata = {}) {
+    if (this.readAuditDedupMs > 0) {
+      const actorId = authCtx?.adminId || authCtx?.id || 'anonymous';
+      const dedupKey = `${actorId}:${action}`;
+      if (this._readAuditDedup.has(dedupKey)) {
+        return;
+      }
+      this._readAuditDedup.set(dedupKey, true, this.readAuditDedupMs);
+    }
+
+    Promise.resolve(this._recordAudit(authCtx, action, resourceId, metadata)).catch((err) => {
+      this.logger.warn(
+        { action, err: err?.message || String(err) },
+        `[AuditLoggingDecorator] Error asíncrono registrando read audit log (${action})`
+      );
+    });
   }
 
   async _recordAudit(authCtx = {}, action, resourceId = null, metadata = {}) {
@@ -63,7 +96,7 @@ class AuditLoggingDecorator {
 
   async getFinancialDashboard(authCtx, period = {}) {
     const dashboard = await this.wrapped.getFinancialDashboard(authCtx, period);
-    await this._recordAudit(authCtx, 'VIEW_FINANCIAL_DASHBOARD', 'dashboard', {
+    this._recordReadAudit(authCtx, 'VIEW_FINANCIAL_DASHBOARD', 'dashboard', {
       period,
     });
     return dashboard;
@@ -71,7 +104,7 @@ class AuditLoggingDecorator {
 
   async getMetric(authCtx, metricKey, params = {}) {
     const result = await this.wrapped.getMetric(authCtx, metricKey, params);
-    await this._recordAudit(authCtx, `VIEW_METRIC_${String(metricKey).toUpperCase()}`, String(metricKey), {
+    this._recordReadAudit(authCtx, `VIEW_METRIC_${String(metricKey).toUpperCase()}`, String(metricKey), {
       params,
     });
     return result;
@@ -79,7 +112,7 @@ class AuditLoggingDecorator {
 
   async getTreasury(authCtx) {
     const treasury = await this.wrapped.getTreasury(authCtx);
-    await this._recordAudit(authCtx, 'VIEW_TREASURY', '1', {});
+    this._recordReadAudit(authCtx, 'VIEW_TREASURY', '1', {});
     return treasury;
   }
 
@@ -101,7 +134,7 @@ class AuditLoggingDecorator {
 
   async getExpenses(authCtx, filter = {}) {
     const expenses = await this.wrapped.getExpenses(authCtx, filter);
-    await this._recordAudit(authCtx, 'VIEW_EXPENSES', 'manual_expenses', { filter });
+    this._recordReadAudit(authCtx, 'VIEW_EXPENSES', 'manual_expenses', { filter });
     return expenses;
   }
 
@@ -124,7 +157,7 @@ class AuditLoggingDecorator {
 
   async getAssets(authCtx) {
     const assets = await this.wrapped.getAssets(authCtx);
-    await this._recordAudit(authCtx, 'VIEW_ASSETS', 'company_assets', {});
+    this._recordReadAudit(authCtx, 'VIEW_ASSETS', 'company_assets', {});
     return assets;
   }
 

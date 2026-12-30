@@ -1,0 +1,179 @@
+{
+  "deepseek": {
+    "label": "DeepSeek",
+    "envKey": "DEEPSEEK_API_KEY",
+    "internalProvider": "deepseek",
+    "defaultModel": "deepseek-chat",
+    "defaultTemperature": 0.7,
+    "models": {
+      "deepseek-chat": {
+        "displayName": "DeepSeek Chat",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      },
+      "deepseek-reasoner": {
+        "displayName": "DeepSeek Reasoner",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      }
+    }
+  },
+  "chatgpt": {
+    "label": "ChatGPT",
+    "envKey": "OPENAI_API_KEY",
+    "internalProvider": "openai",
+    "defaultModel": "gpt-4o",
+    "defaultEmbeddingModel": "text-embedding-3-small",
+    "defaultTemperature": 0.7,
+    "models": {
+      "gpt-4o": {
+        "displayName": "GPT-4o",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      },
+      "gpt-4o-mini": {
+        "displayName": "GPT-4o Mini",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      },
+      "gpt-3.5-turbo": {
+        "displayName": "GPT-3.5 Turbo",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      },
+      "text-embedding-3-large": {
+        "displayName": "Text Embedding 3 Large",
+        "capabilities": ["embedding"],
+        "defaultDimensions": 3072,
+        "deprecated": false,
+        "removed": false
+      },
+      "text-embedding-3-small": {
+        "displayName": "Text Embedding 3 Small",
+        "capabilities": ["embedding"],
+        "defaultDimensions": 1536,
+        "deprecated": false,
+        "removed": false
+      }
+    }
+  },
+  "claude": {
+    "label": "Claude",
+    "envKey": "ANTHROPIC_API_KEY",
+    "internalProvider": "claude",
+    "defaultModel": "claude-3-5-sonnet-20241022",
+    "defaultTemperature": 0.7,
+    "models": {
+      "claude-3-5-sonnet-20241022": {
+        "displayName": "Claude 3.5 Sonnet",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      },
+      "claude-3-opus": {
+        "displayName": "Claude 3 Opus",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      },
+      "claude-3-haiku": {
+        "displayName": "Claude 3 Haiku",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.7,
+        "deprecated": false,
+        "removed": false
+      }
+    }
+  },
+  "gemini": {
+    "label": "Gemini",
+    "envKey": "GOOGLE_API_KEY",
+    "internalProvider": "gemini",
+    "defaultModel": "gemini-2.0-flash",
+    "defaultEmbeddingModel": "gemini-embedding-001",
+    "defaultTemperature": 0.3,
+    "models": {
+      "gemini-2.5-pro": {
+        "displayName": "Gemini 2.5 Pro",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.3,
+        "deprecated": false,
+        "removed": false
+      },
+      "gemini-2.5-flash": {
+        "displayName": "Gemini 2.5 Flash",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.3,
+        "deprecated": false,
+        "removed": false
+      },
+      "gemini-2.0-flash": {
+        "displayName": "Gemini 2.0 Flash",
+        "capabilities": ["chat", "evaluation"],
+        "defaultTemperature": 0.3,
+        "deprecated": false,
+        "removed": false
+      },
+      "gemini-embedding-001": {
+        "displayName": "Gemini Embedding 001",
+        "capabilities": ["embedding"],
+        "defaultDimensions": 768,
+        "deprecated": false,
+        "removed": false
+      },
+      "text-embedding-004": {
+        "displayName": "Text Embedding 004",
+        "capabilities": ["embedding"],
+        "defaultDimensions": 768,
+        "deprecated": false,
+        "removed": false
+      }
+    }
+  },
+  "edge-ai": {
+    "label": "Edge AI (WASM / WebGPU)",
+    "envKey": null,
+    "internalProvider": "edge-ai",
+    "defaultModel": "edge-multilingual-e5-small",
+    "defaultEmbeddingModel": "edge-multilingual-e5-small",
+    "defaultTemperature": 0.0,
+    "models": {
+      "edge-multilingual-e5-small": {
+        "displayName": "Multilingual E5 Small (384d, ~90MB)",
+        "aliases": ["Xenova/multilingual-e5-small", "intfloat/multilingual-e5-small"],
+        "capabilities": ["embedding"],
+        "defaultDimensions": 384,
+        "deprecated": false,
+        "removed": false
+      },
+      "edge-bge-small-en-v1.5": {
+        "displayName": "BGE Small EN (384d, ~33MB)",
+        "aliases": ["Xenova/bge-small-en-v1.5", "BAAI/bge-small-en-v1.5"],
+        "capabilities": ["embedding"],
+        "defaultDimensions": 384,
+        "deprecated": true,
+        "removed": true
+      },
+      "edge-nomic-embed-text-v1.5": {
+        "displayName": "Nomic Embed Text v1.5 (768d, ~120MB)",
+        "aliases": ["nomic-ai/nomic-embed-text-v1.5", "Xenova/nomic-embed-text-v1.5"],
+        "capabilities": ["embedding"],
+        "defaultDimensions": 768,
+        "deprecated": true,
+        "removed": true
+      }
+    }
+  }
+}

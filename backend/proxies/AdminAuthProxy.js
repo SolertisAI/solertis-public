@@ -8,8 +8,8 @@
  *   1. Valida Bearer JWT vía `supabase.auth.getUser(token)`.
  *   2. Consulta `admin_roles` (`user_id = user.id AND is_active = true`).
  *   3. Verifica RBAC (`row.role` dentro de `allowedRoles`: `SUPER_ADMIN`, `FINANCE`, `AUDITOR`).
- *   4. Si `mfa_required === true`, exige evidencia AAL2 en el JWT (`aal === 'aal2'` o
- *      `amr` incluye `'mfa'`/`'totp'`), respondiendo `403` con `code: 'MFA_REQUIRED'`.
+ *   4. Si `mfa_required === true`, exige estrictamente `jwtPayload?.aal === 'aal2'`
+ *      en el JWT verificado, respondiendo `403` con `code: 'MFA_REQUIRED'`.
  */
 
 const supabase = require('../lib/supabase');
@@ -37,30 +37,14 @@ function decodeJwtPayload(token) {
 }
 
 /**
- * Determina si el JWT verificado y/o el objeto `user` acreditan autenticación multifactor (AAL2).
+ * Determina si el JWT verificado acredita autenticación multifactor estricta (AAL2).
+ * Solo confía en el claim `aal === 'aal2'` del payload JWT (sin bypass vía `app_metadata`).
  * @param {string} token
- * @param {object} user
  * @returns {boolean}
  */
-function hasAal2MfaClaim(token, user) {
+function hasAal2MfaClaim(token) {
     const payload = decodeJwtPayload(token);
-
-    if (payload) {
-        if (payload.aal === 'aal2') return true;
-        if (Array.isArray(payload.amr)) {
-            const hasMfaMethod = payload.amr.some((entry) => {
-                const method = typeof entry === 'string' ? entry : entry && entry.method;
-                return method === 'mfa' || method === 'totp';
-            });
-            if (hasMfaMethod) return true;
-        }
-    }
-
-    if (user && (user.aal === 'aal2' || user.app_metadata?.aal === 'aal2')) {
-        return true;
-    }
-
-    return false;
+    return Boolean(payload && payload.aal === 'aal2');
 }
 
 class AdminAuthProxy {
@@ -137,8 +121,8 @@ class AdminAuthProxy {
                 };
             }
 
-            // Verificar MFA (AAL2) si está requerido en admin_roles
-            const mfaVerified = hasAal2MfaClaim(token, data.user);
+            // Verificar MFA (AAL2 estricto en JWT) si está requerido en admin_roles
+            const mfaVerified = hasAal2MfaClaim(token);
             if (enforceMfa && row.mfa_required && !mfaVerified) {
                 return {
                     ok: false,

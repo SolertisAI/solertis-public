@@ -46,7 +46,9 @@ describe('McpNodeService - External-HTTP & Billing', () => {
   });
 
   it('debe ejecutar exitosamente una MCP tool externa cobrando al propietario del RAG', async () => {
-    supabase.rpc.mockResolvedValueOnce({ data: 'usage-log-123', error: null });
+    supabase.rpc
+      .mockResolvedValueOnce({ data: 'usage-log-123', error: null })
+      .mockResolvedValueOnce({ data: { settled: true, current_status: 'success' }, error: null });
 
     const globalFetch = global.fetch;
     global.fetch = jest.fn().mockResolvedValueOnce({
@@ -86,7 +88,9 @@ describe('McpNodeService - External-HTTP & Billing', () => {
   });
 
   it('debe cobrar siempre al consumidor (callerUserId) cuando un consumidor invoca un MCP pago asociado al RAG', async () => {
-    supabase.rpc.mockResolvedValueOnce({ data: 'usage-log-consumer-1', error: null });
+    supabase.rpc
+      .mockResolvedValueOnce({ data: 'usage-log-consumer-1', error: null })
+      .mockResolvedValueOnce({ data: { settled: true, current_status: 'success' }, error: null });
 
     const globalFetch = global.fetch;
     global.fetch = jest.fn().mockResolvedValueOnce({

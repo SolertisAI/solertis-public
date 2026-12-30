@@ -12,7 +12,7 @@
 "use strict";
 
 const supabase = require("../lib/supabase");
-const { extractJwtToken } = require("../lib/authHelpers");
+const { extractJwtToken, getVerifiedUserWithCache } = require("../lib/authHelpers");
 
 /**
  * Crea un middleware de autenticación JWT usando Supabase Auth.
@@ -33,8 +33,11 @@ const authorize = () => {
     }
 
     try {
-      // Validar el JWT contra Supabase Auth
-      const { data: { user }, error: authError } = await supabase.auth.getUser(token);
+      // Validar el JWT contra Supabase Auth (con micro-caché RAM <= 30s)
+      const { data: { user }, error: authError } = await getVerifiedUserWithCache(
+        token,
+        (t) => supabase.auth.getUser(t)
+      );
 
       if (authError || !user) {
         const error = new Error("Token JWT inválido o malformado");
@@ -42,17 +45,18 @@ const authorize = () => {
         return next(error);
       }
 
-      // Adjuntar el usuario al request (spread metadata al inicio para evitar sobreescribir campos clave)
+      // Adjuntar el usuario al request como objeto sellado (sin spread de user_metadata)
       req.user = {
-        ...user.user_metadata,
         id: user.id,
-        email: user.email,
+        sub: user.id,
+        email: user.email || null,
+        metadata: user.user_metadata || {},
       };
 
       return next();
     } catch (err) {
       console.error('[authorize] Error al validar token:', err.message, err.code);
-      const error = new Error("Error interno al validar token: " + err.message);
+      const error = new Error("Error interno al validar token");
       error.statusCode = 500;
       return next(error);
     }

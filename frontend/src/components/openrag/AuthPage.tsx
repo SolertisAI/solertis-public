@@ -6,6 +6,11 @@ import { supabase } from "@/lib/supabaseClient";
 import { KeyRound, Mail, AlertTriangle, Eye, EyeOff, Sparkles, ExternalLink } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useLanguage } from "@/context/LanguageContext";
+import {
+  MIN_PASSWORD_LENGTH,
+  validatePasswordStrength,
+  checkLeakedPasswordKAnonymity,
+} from "@/lib/passwordSecurity";
 
 export function AuthPage() {
   const { t } = useLanguage();
@@ -48,6 +53,19 @@ export function AuthPage() {
         if (signInError) throw signInError;
         redirectToReturnPath();
       } else {
+        // Mitigación compensatoria DT29: fortaleza mínima + HIBP k-anonymity SHA-1 en registro
+        const strength = validatePasswordStrength(password);
+        if (!strength.valid) {
+          setError(t("auth.passwordPolicyError"));
+          return;
+        }
+
+        const hibp = await checkLeakedPasswordKAnonymity(password);
+        if (hibp.compromised) {
+          setError(t("auth.passwordLeakedError"));
+          return;
+        }
+
         // Crear cuenta
         const { error: signUpError } = await supabase.auth.signUp({
           email,
@@ -146,7 +164,7 @@ export function AuthPage() {
         <form onSubmit={handleSubmit} className="space-y-5">
           {/* Email input */}
           <div className="space-y-1.5">
-            <label className="mono text-[9px] uppercase tracking-widest text-white/45 block font-semibold">
+            <label htmlFor="auth-email" className="mono text-[9px] uppercase tracking-widest text-white/45 block font-semibold">
               {t("auth.emailLabel")}
             </label>
             <div className="relative group">
@@ -154,7 +172,10 @@ export function AuthPage() {
                 <Mail className="h-3.5 w-3.5" />
               </div>
               <input
+                id="auth-email"
+                name="email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -166,7 +187,7 @@ export function AuthPage() {
 
           {/* Password input */}
           <div className="space-y-1.5">
-            <label className="mono text-[9px] uppercase tracking-widest text-white/45 block font-semibold">
+            <label htmlFor="auth-password" className="mono text-[9px] uppercase tracking-widest text-white/45 block font-semibold">
               {t("auth.passwordLabel")}
             </label>
             <div className="relative group">
@@ -174,8 +195,12 @@ export function AuthPage() {
                 <KeyRound className="h-3.5 w-3.5" />
               </div>
               <input
+                id="auth-password"
+                name="password"
                 type={showPassword ? "text" : "password"}
                 required
+                minLength={isLogin ? undefined : MIN_PASSWORD_LENGTH}
+                autoComplete={isLogin ? "current-password" : "new-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -183,6 +208,7 @@ export function AuthPage() {
               />
               <button
                 type="button"
+                aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
                 onClick={() => setShowPassword(!showPassword)}
                 className="absolute inset-y-0 right-0 flex items-center pr-3 text-white/30 hover:text-white"
               >
@@ -193,14 +219,19 @@ export function AuthPage() {
                 )}
               </button>
             </div>
+            {!isLogin && (
+              <span className="mono block text-[8px] text-white/35">
+                {t("auth.passwordHint")}
+              </span>
+            )}
           </div>
 
           {/* Role selector for session */}
           <div className="space-y-2">
-            <label className="mono text-[9px] uppercase tracking-widest text-white/45 block font-semibold">
+            <span id="auth-role-label" className="mono text-[9px] uppercase tracking-widest text-white/45 block font-semibold">
               {t("auth.roleLabel")}
-            </label>
-            <div className="grid grid-cols-3 gap-2">
+            </span>
+            <div role="group" aria-labelledby="auth-role-label" className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedRole("consumidor")}

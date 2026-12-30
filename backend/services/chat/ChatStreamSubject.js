@@ -10,6 +10,42 @@
  *   - `BufferedJsonObserver`: acumula respuesta para compatibilidad JSON síncrona
  */
 
+const activeStreams = new Set();
+const activeObservers = new Set();
+
+/**
+ * Cierra ordenadamente todos los streams SSE activos de `/api/rags/:id/chat`.
+ */
+function closeAllActiveStreams() {
+  const observers = Array.from(activeObservers);
+  activeObservers.clear();
+  for (const observer of observers) {
+    try {
+      if (!observer.aborted && !observer.ended) {
+        observer.aborted = true;
+        if (observer.abortController && !observer.abortController.signal.aborted) {
+          observer.abortController.abort();
+        }
+      }
+      observer.end();
+    } catch (_) {
+      /* best-effort shutdown */
+    }
+  }
+
+  const streams = Array.from(activeStreams);
+  activeStreams.clear();
+  for (const res of streams) {
+    try {
+      if (res && !res.writableEnded && typeof res.end === 'function') {
+        res.end();
+      }
+    } catch (_) {
+      /* best-effort shutdown */
+    }
+  }
+}
+
 class IChatStreamObserver {
   onToken(_token) {}
   onComplete(_result) {}
@@ -85,9 +121,35 @@ class SSEStreamObserver extends IChatStreamObserver {
       }
     };
 
+    this._onResTerminated = () => {
+      this._unregisterStream();
+    };
+
     if (this.req && typeof this.req.on === 'function') {
       this.req.on('close', this._onClose);
     }
+  }
+
+  _registerStream() {
+    if (this.res) {
+      activeStreams.add(this.res);
+      if (typeof this.res.on === 'function') {
+        this.res.on('close', this._onResTerminated);
+        this.res.on('finish', this._onResTerminated);
+      }
+    }
+    activeObservers.add(this);
+  }
+
+  _unregisterStream() {
+    if (this.res) {
+      activeStreams.delete(this.res);
+      if (typeof this.res.removeListener === 'function') {
+        this.res.removeListener('close', this._onResTerminated);
+        this.res.removeListener('finish', this._onResTerminated);
+      }
+    }
+    activeObservers.delete(this);
   }
 
   get signal() {
@@ -110,6 +172,8 @@ class SSEStreamObserver extends IChatStreamObserver {
     if (typeof this.res.flushHeaders === 'function') {
       this.res.flushHeaders();
     }
+
+    this._registerStream();
 
     if (this._pingIntervalMs > 0) {
       this._pingInterval = setInterval(() => {
@@ -168,6 +232,7 @@ class SSEStreamObserver extends IChatStreamObserver {
     if (this.req && typeof this.req.removeListener === 'function') {
       this.req.removeListener('close', this._onClose);
     }
+    this._unregisterStream();
   }
 
   end() {
@@ -210,9 +275,13 @@ class BufferedJsonObserver extends IChatStreamObserver {
   }
 }
 
+ChatStreamSubject.closeAllActiveStreams = closeAllActiveStreams;
+SSEStreamObserver.closeAllActiveStreams = closeAllActiveStreams;
+
 module.exports = {
   IChatStreamObserver,
   ChatStreamSubject,
   SSEStreamObserver,
   BufferedJsonObserver,
+  closeAllActiveStreams,
 };

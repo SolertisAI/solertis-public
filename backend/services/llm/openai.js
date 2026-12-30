@@ -33,7 +33,8 @@ const openaiEmbedding = async (text, opts = {}) => {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${apiKey}`
         },
-        body: JSON.stringify({ model, input: text })
+        body: JSON.stringify({ model, input: text }),
+        signal: opts?.signal
     });
 
     if (!response.ok) {

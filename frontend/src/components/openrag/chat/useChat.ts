@@ -57,19 +57,35 @@ export function useChat({ node, onStarToggle }: UseChatProps) {
     catch { return ""; }
   });
 
-  const [consumerApiKey, setConsumerApiKey] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    try { return JSON.parse(localStorage.getItem(lsKey) || "{}").apiKey ?? ""; }
-    catch { return ""; }
-  });
+  const [consumerApiKey, setConsumerApiKey] = useState<string>("");
+
+  // Purgar inmediatamente cualquier apiKey legada almacenada bajo lsKey (D04 Opción A).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem(lsKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        Object.prototype.hasOwnProperty.call(parsed, "apiKey")
+      ) {
+        const provider = typeof parsed.provider === "string" ? parsed.provider : "";
+        const model = typeof parsed.model === "string" ? parsed.model : "";
+        localStorage.setItem(lsKey, JSON.stringify({ provider, model }));
+      }
+    } catch {}
+  }, [lsKey]);
 
   useEffect(() => {
-    // Nunca persistir API Keys del consumidor en localStorage en modo invitado.
+    // Nunca persistir API Keys del consumidor en localStorage (D04 Opción A).
     if (!agnostic || isGuest) return;
     try {
-      localStorage.setItem(lsKey, JSON.stringify({ provider: consumerProvider, model: consumerModel, apiKey: consumerApiKey }));
+      localStorage.setItem(lsKey, JSON.stringify({ provider: consumerProvider, model: consumerModel }));
     } catch {}
-  }, [agnostic, isGuest, consumerProvider, consumerModel, consumerApiKey, lsKey]);
+  }, [agnostic, isGuest, consumerProvider, consumerModel, lsKey]);
 
   // Limpiar cualquier stream SSE activo al desmontar o cambiar de nodo
   useEffect(() => {
@@ -226,12 +242,20 @@ export function useChat({ node, onStarToggle }: UseChatProps) {
       if (err instanceof Error && err.name === "AbortError") {
         return;
       }
-      const errorText =
-        err instanceof ApiRequestError && err.statusCode === 402
-          ? "Créditos insuficientes para realizar esta consulta. Recarga tu saldo e inténtalo nuevamente."
-          : err instanceof ApiRequestError && err.statusCode === 409
-            ? "Consulta en curso. Por favor, espera unos segundos e inténtalo de nuevo."
-            : "Error al comunicarse con el servicio RAG.";
+      const errCode = (err as { code?: string } | null)?.code;
+      const isTruncated = errCode === "STREAM_TRUNCATED";
+      const isStreamTimeout =
+        errCode === "STREAM_TIMEOUT" ||
+        (err instanceof Error && err.name === "TimeoutError");
+      const errorText = isTruncated
+        ? "La respuesta se interrumpió antes de completarse. Por favor, inténtalo de nuevo."
+        : isStreamTimeout
+          ? "La conexión con el servicio RAG agotó el tiempo de espera. Por favor, inténtalo de nuevo."
+          : err instanceof ApiRequestError && err.statusCode === 402
+            ? "Créditos insuficientes para realizar esta consulta. Recarga tu saldo e inténtalo nuevamente."
+            : err instanceof ApiRequestError && err.statusCode === 409
+              ? "Consulta en curso. Por favor, espera unos segundos e inténtalo de nuevo."
+              : "Error al comunicarse con el servicio RAG.";
       setMessages((prev) =>
         prev.map((m) => (m.id === botId ? { ...m, content: errorText } : m)),
       );

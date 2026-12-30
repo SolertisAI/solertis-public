@@ -179,7 +179,7 @@ class control_RecargarSaldoPayPal {
       const resourceStatus = String(resource?.status || "").toUpperCase();
       const resourceCurrency = String(resource?.amount?.currency_code || "").toUpperCase();
 
-      if (resourceStatus === "COMPLETED" && (!resourceCurrency || resourceCurrency === "USD")) {
+      if (resourceStatus === "COMPLETED" && resourceCurrency === "USD") {
         const orderId =
           resource?.supplementary_data?.related_ids?.order_id || resource?.id || null;
 

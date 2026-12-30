@@ -40,7 +40,11 @@ function makeValidPngBuffer(withTextChunk = false) {
   const ihdrLen = Buffer.alloc(4);
   ihdrLen.writeUInt32BE(13, 0);
   const ihdrType = Buffer.from("IHDR", "ascii");
-  const ihdrData = Buffer.alloc(13, 0x01);
+  const ihdrData = Buffer.alloc(13, 0x00);
+  ihdrData.writeUInt32BE(1, 0); // width = 1px (válido en [1..16384])
+  ihdrData.writeUInt32BE(1, 4); // height = 1px (válido en [1..16384])
+  ihdrData[8] = 8; // bit depth
+  ihdrData[9] = 2; // color type RGB
   const ihdrCrc = Buffer.alloc(4, 0xaa);
 
   const parts = [sig, ihdrLen, ihdrType, ihdrData, ihdrCrc];

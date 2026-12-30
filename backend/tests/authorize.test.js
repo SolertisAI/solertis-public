@@ -336,9 +336,10 @@ describe('Middleware: authorize', () => {
 
     expect(next).toHaveBeenCalledWith();
     expect(req.user).toEqual({
-      full_name: 'Alice',
       id: 'user_1',
+      sub: 'user_1',
       email: 'a@b.com',
+      metadata: { full_name: 'Alice' },
     });
     expect(supabase.from).not.toHaveBeenCalledWith('users');
   });
@@ -371,7 +372,12 @@ describe('Middleware: authorize', () => {
     await middleware(req, res, next);
 
     expect(next).toHaveBeenCalledWith();
-    expect(req.user).toEqual({ id: 'user_3', email: 'b@b.com' });
+    expect(req.user).toEqual({
+      id: 'user_3',
+      sub: 'user_3',
+      email: 'b@b.com',
+      metadata: {},
+    });
     expect(supabase.from).not.toHaveBeenCalledWith('users');
   });
 });
@@ -609,6 +615,38 @@ describe('DT10 — Sesión HttpOnly (solertis_session) y extracción prioritaria
     expect(resMalformed.status).toBe(400);
   });
 
+  it('POST /api/auth/session retorna 401 si supabase.auth.getUser rechaza el JWT', async () => {
+    supabase.auth.getUser.mockResolvedValueOnce({
+      data: { user: null },
+      error: new Error('Invalid JWT'),
+    });
+
+    const res = await request(app)
+      .post('/api/auth/session')
+      .send({ access_token: JWT_ADMIN });
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({
+      error: 'Token de sesión inválido o expirado',
+      code: 'INVALID_SESSION_TOKEN',
+    });
+    expect(res.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('POST /api/auth/session acota Max-Age al rango [60, 86400] segundos', async () => {
+    const resLow = await request(app)
+      .post('/api/auth/session')
+      .send({ access_token: JWT_ADMIN, expires_in: 5 });
+    expect(resLow.status).toBe(200);
+    expect(String(resLow.headers['set-cookie'])).toContain('Max-Age=60');
+
+    const resHigh = await request(app)
+      .post('/api/auth/session')
+      .send({ access_token: JWT_ADMIN, expires_in: 999999 });
+    expect(resHigh.status).toBe(200);
+    expect(String(resHigh.headers['set-cookie'])).toContain('Max-Age=86400');
+  });
+
   it('POST /api/auth/session setea cookie HttpOnly solertis_session con SameSite=Lax, Path=/ y Max-Age', async () => {
     const res = await request(app)
       .post('/api/auth/session')
@@ -660,6 +698,7 @@ describe('DT10 — Sesión HttpOnly (solertis_session) y extracción prioritaria
     // 1. Endpoint protegido con authorize() + AdminAuthProxy usando Cookie sin header Authorization
     const resDeposit = await request(app)
       .post('/api/wallet/deposit')
+      .set('Origin', 'https://www.solertis.dev')
       .set('Cookie', `solertis_session=${JWT_ADMIN}`)
       .send({ amount: 50 });
     expect(resDeposit.status).toBe(200);

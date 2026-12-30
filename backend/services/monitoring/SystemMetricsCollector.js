@@ -73,7 +73,7 @@ class SystemMetricsCollector {
       },
       queues: {
         sampledAt: null,
-        jobQueue: { pending: 0, deadLetter: 0 },
+        jobQueue: { pending: 0, deadLetter: 0, failed: 0 },
         ragSyncOutbox: { pending: 0, deadLetter: 0 },
         financialOutbox: { pending: 0, deadLetter: 0 },
         totalDeadLetters: 0,
@@ -252,10 +252,14 @@ class SystemMetricsCollector {
           const row = Array.isArray(data) ? data[0] : data;
           if (row && typeof row === 'object') {
             const toInt = (v) => Number(v) || 0;
+            const jobFailed = row.job_queue_failed !== undefined
+              ? toInt(row.job_queue_failed)
+              : toInt(row.job_queue_dead_letter);
             return {
               jobQueue: {
                 pending: toInt(row.job_queue_pending),
                 deadLetter: toInt(row.job_queue_dead_letter),
+                failed: jobFailed,
               },
               ragSyncOutbox: {
                 pending: toInt(row.rag_sync_outbox_pending),
@@ -293,7 +297,7 @@ class SystemMetricsCollector {
     ]);
 
     return {
-      jobQueue: { pending: jobPending, deadLetter: jobDeadLetter },
+      jobQueue: { pending: jobPending, deadLetter: jobDeadLetter, failed: jobDeadLetter },
       ragSyncOutbox: { pending: ragOutboxPending, deadLetter: ragOutboxDeadLetter },
       financialOutbox: { pending: finOutboxPending, deadLetter: finOutboxDeadLetter },
     };

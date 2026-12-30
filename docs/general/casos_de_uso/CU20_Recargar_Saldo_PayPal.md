@@ -39,7 +39,7 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 | Código HTTP | Condición | Comportamiento |
 | :--- | :--- | :--- |
 | **`200 OK` (Idempotente)** | La orden ya se encuentra en `CapturedOrderState` (`canCapture() === false`) por doble clic o carrera entre frontend y webhook. | `PayPalPaymentProcessor` omite la recarga duplicada y retorna `{ alreadyCaptured: true }`. |
-| **`400 Bad Request`** | Monto inválido/negativo, `orderId` ausente o firma de webhook inválida. | `control_RecargarSaldoPayPal` o `PayPalGatewayStrategy` rechaza la petición sin mutar saldo. |
+| **`400 Bad Request`** | Monto inválido/negativo, `orderId` ausente, `currency !== 'USD'` (frontend o webhook) o firma de webhook inválida (`HS256` rechazado en prod, cert URL no oficial o timestamp fuera de `±5 min`). | `control_RecargarSaldoPayPal` o `PayPalGatewayStrategy` rechaza la petición sin mutar saldo. |
 | **`401 Unauthorized`** | Token JWT ausente, expirado o inválido en `/create-order` o `/capture-order`. | `Middleware.requireAuth` interrumpe la solicitud. |
 | **`429 Too Many Requests`** | Exceso en `ipPreLimiter` (300/min), `createOrderLimiter` (15/15 min), `captureOrderLimiter` (20/15 min) o `webhookLimiter` (120/15 min). | El limitador retorna `429` con cabeceras `X-RateLimit-Limit` y `X-RateLimit-Remaining`. |
 | **`502 / 500`** | Error de comunicación con `PayPalAPIv2` o fallo transaccional en PostgreSQL. | Se aborta la acreditación manteniendo el estado `CREATED` para reintento seguro. |
@@ -48,6 +48,11 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 - **Idempotencia Determinista**: Una orden capturada (`CapturedOrderState`) jamás puede acreditarse dos veces, independientemente de si la confirmación llega primero por frontend o por webhook.
 - **Trazabilidad Financiera y Auditoría**: Cada captura exitosa genera un registro en `transactions`, un evento en `audit_logs` (`WALLET_DEPOSIT_PAYPAL`) y despierta `financialOutboxWorker.wake()` para proyección inmediata en KPIs.
 - **Aislamiento de Rate Limiting**: El prefijo `"paypal"` separa las cuotas por operación (`create:<userId>`, `capture:<userId>`, `webhook:<ip>`), evitando que webhooks server-to-server consuman la cuota del usuario.
+- **Endurecimiento de Webhook, Fallo Cerrado y Moneda Estricta (Fase 3, `D05`/`D09`, 2026-12-30):**
+  - `/api/paypal/webhook` queda explícitamente exento en `csrfOriginGuard` (autenticación server-to-server por firma PayPal).
+  - `PayPalService.verifyWebhook` rechaza firmas `HS256` en `NODE_ENV === 'production'` y verifica vía endpoint oficial `POST /v1/notifications/verify-webhook-signature` (timeout `10s`, URL de certificado HTTPS oficial de PayPal y frescura de timestamp `±5 min`).
+  - `PayPalPaymentProcessor` opera *fail-closed* en producción (eliminado el fallback `inMemoryPayments`).
+  - Validación estricta `currency === 'USD'` tanto en la ruta de captura frontend como en el procesamiento de webhook.
 
 ---
 
@@ -57,7 +62,7 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 | :--- | :--- | :--- | :--- |
 | **`POST /api/paypal/create-order`** | Bearer JWT (`requireAuth`) · `createOrderLimiter` (15 req / 15 min por `userId`) | Body JSON: `{ "amount": Number }` | `201 Created` `{ id, status: "CREATED" }` · `400` · `401` · `429` |
 | **`POST /api/paypal/capture-order`** | Bearer JWT (`requireAuth`) · `captureOrderLimiter` (20 req / 15 min por `userId`) | Body JSON: `{ "orderId": String }` | `200 OK` `{ success: true, capturedAmount }` o `{ alreadyCaptured: true }` · `400` · `401` · `429` |
-| **`POST /api/paypal/webhook`** | Firma PayPal (`verifyWebhookSignature`, sin JWT) · `webhookLimiter` (120 req / 15 min por IP) | Headers PayPal + `rawBody` (evento `PAYMENT.CAPTURE.COMPLETED`) | `200 OK` `{ received: true }` · `400` (firma inválida) · `429` |
+| **`POST /api/paypal/webhook`** | Firma PayPal (`verifyWebhookSignature`, sin JWT; exento en `csrfOriginGuard`, rechaza `HS256` en prod, timeout `10s`, cert HTTPS oficial PayPal, `±5 min`) · `webhookLimiter` (120 req / 15 min por IP) | Headers PayPal + `rawBody` (evento `PAYMENT.CAPTURE.COMPLETED`, `currency === 'USD'`) | `200 OK` `{ received: true }` · `400` (firma o moneda inválida) · `429` |
 
 ---
 

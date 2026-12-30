@@ -71,7 +71,7 @@ jest.mock('../lib/supabase', () => {
             { id: 'key-1', user_id: 'user-owner-api-key', rag_id: 'rag-free-1', api_key: 'sk-rag-valid-free', api_key_hash: sha256('sk-rag-valid-free'), api_key_prefix: 'sk-rag-valid-f', provider_name: 'openai', provider_api_key_encrypted: '' },
             { id: 'key-2', user_id: 'user-owner-api-key', rag_id: 'rag-paid-1', api_key: 'sk-rag-valid-paid', api_key_hash: sha256('sk-rag-valid-paid'), api_key_prefix: 'sk-rag-valid-p', provider_name: 'openai', provider_api_key_encrypted: '' },
             { id: 'key-3', user_id: 'user-owner-api-key-broke', rag_id: 'rag-paid-1', api_key: 'sk-rag-valid-paid-broke', api_key_hash: sha256('sk-rag-valid-paid-broke'), api_key_prefix: 'sk-rag-valid-pa', provider_name: 'openai', provider_api_key_encrypted: '' },
-            { id: 'key-error-emb', user_id: 'user-owner-api-key', rag_id: 'rag-error-emb', api_key: 'sk-rag-error-emb', provider_name: 'openai', provider_api_key_encrypted: '' },
+            { id: 'key-error-emb', user_id: 'user-owner-api-key', rag_id: 'rag-error-emb', api_key_hash: sha256('sk-rag-error-emb'), api_key_prefix: 'sk-rag-error-em', provider_name: 'openai', provider_api_key_encrypted: '' },
             { id: 'key-error-inf', user_id: 'user-owner-api-key', rag_id: 'rag-error-inf', api_key: 'sk-rag-error-inf', api_key_hash: sha256('sk-rag-error-inf'), api_key_prefix: 'sk-rag-error-i', provider_name: 'openai', provider_api_key_encrypted: '' },
             // Fila hash-only: no existe el valor plano en BD → solo resoluble por api_key_hash.
             { id: 'key-hash-only', user_id: 'user-owner-api-key', rag_id: 'rag-free-1', api_key_hash: sha256('sk-rag-hash-only'), api_key_prefix: 'sk-rag-hash-on', provider_name: 'openai', provider_api_key_encrypted: '' }
@@ -551,8 +551,7 @@ describe('Inferencia RAG & Validación de Reglas de Negocio', () => {
             expect(res.body.message).toBe('Inferencia exitosa.');
         });
 
-        it('debe resolver una API Key legacy (sin hash, pre-migración) por valor plano (lookup dual)', async () => {
-            // key-error-emb es legacy (sin api_key_hash) → resuelve por el fallback plano.
+        it('debe resolver una API Key por api_key_hash y propagar el 500 si falla el modelo de embeddings', async () => {
             const res = await request(app)
                 .post('/api/rags/chat')
                 .send({
@@ -560,7 +559,7 @@ describe('Inferencia RAG & Validación de Reglas de Negocio', () => {
                     api_key: 'sk-rag-error-emb'
                 });
 
-            // La key se resuelve (no 401); el 500 viene del modelo de embeddings mockeado.
+            // La key se resuelve por hash (no 401); el 500 viene del modelo de embeddings mockeado.
             expect(res.statusCode).toBe(500);
             expect(res.body.message).toContain('Error en el modelo de embeddings');
         });

@@ -1,5 +1,12 @@
 'use strict';
 
+const { BoundedLruMap } = require('../lib/boundedLruMap');
+
+const MINUTE_BUCKET_MAX_SIZE = 5000;
+const MINUTE_BUCKET_TTL_MS = 2 * 60 * 1000;
+const DAILY_BUCKET_MAX_SIZE = 5000;
+const DAILY_BUCKET_TTL_MS = 26 * 60 * 60 * 1000;
+
 class BaseRateLimiter {
   async checkLimit(key, limits) {
     throw new Error('Method checkLimit() must be implemented');
@@ -9,8 +16,14 @@ class BaseRateLimiter {
 class MemoryRateLimiter extends BaseRateLimiter {
   constructor() {
     super();
-    this._counters = new Map();
-    this._daily = new Map();
+    this._counters = new BoundedLruMap({
+      maxSize: MINUTE_BUCKET_MAX_SIZE,
+      ttlMs: MINUTE_BUCKET_TTL_MS,
+    });
+    this._daily = new BoundedLruMap({
+      maxSize: DAILY_BUCKET_MAX_SIZE,
+      ttlMs: DAILY_BUCKET_TTL_MS,
+    });
   }
 
   async checkLimit(key, limits) {
@@ -24,12 +37,6 @@ class MemoryRateLimiter extends BaseRateLimiter {
       throw err;
     }
     this._counters.set(minuteKey, current + 1);
-
-    setTimeout(() => {
-      const v = this._counters.get(minuteKey);
-      if (v && v <= 1) this._counters.delete(minuteKey);
-      else if (v) this._counters.set(minuteKey, v - 1);
-    }, 60000);
 
     const dayKey = `${key}:day:${new Date().toISOString().slice(0, 10)}`;
     const daily = this._daily.get(dayKey) || 0;

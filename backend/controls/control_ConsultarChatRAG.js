@@ -501,7 +501,7 @@ class ControlConsultarChatRAG {
 
   handleListSessions = async (req, res, next) => {
     try {
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       if (!userId) {
         const err = new Error('Usuario no autenticado.');
         err.statusCode = 401;
@@ -516,7 +516,7 @@ class ControlConsultarChatRAG {
 
   handleGetSessionMessages = async (req, res, next) => {
     try {
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       if (!userId) {
         const err = new Error('Usuario no autenticado.');
         err.statusCode = 401;

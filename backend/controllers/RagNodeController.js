@@ -27,7 +27,7 @@ const { extractOptionalUserId } = require('../lib/securityHelpers');
 const catalogReadCacheProxy = require('../proxies/CatalogReadCacheProxy');
 
 const requireUserId = (req, next) => {
-  const userId = req.user?.sub || req.user?.id;
+  const userId = req.user?.id || req.user?.sub;
   if (!userId) {
     const error = new Error('Usuario no autenticado.');
     error.statusCode = 401;
@@ -76,7 +76,7 @@ const createRag = async (req, res, next) => {
 const getRagDetail = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const userId = req.user?.sub || req.user?.id || (await extractOptionalUserId(req));
+    const userId = req.user?.id || req.user?.sub || (await extractOptionalUserId(req));
     const rag = userId === null
       ? await catalogReadCacheProxy.getOrFetchRagDetail(id, () => control_CrearConfigurarNodoRAG.obtenerDetalle(id, null))
       : await control_CrearConfigurarNodoRAG.obtenerDetalle(id, userId);
@@ -797,7 +797,7 @@ const getEvaluationResults = async (req, res, next) => {
 const getEvalDetail = async (req, res, next) => {
   try {
     const { id, resultId } = req.params;
-    const requestingUserId = req.user?.sub || req.user?.id;
+    const requestingUserId = req.user?.id || req.user?.sub;
 
     const { statusCode, body } = await control_EvaluarRagasPodarGrafo.obtenerDetalleEvaluacion(
       id,

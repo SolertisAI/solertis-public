@@ -271,6 +271,48 @@ class RagNodeRepository extends BaseRepository {
     }
 
     /**
+     * Obtiene los nodos RAG de un creador específico proyectando únicamente
+     * `RAG_DASHBOARD_PUBLIC_CONFIG_FIELDS` (cero `SELECT *`, cero credenciales).
+     * Incluye RAGs privados solo cuando `includePrivate === true` (owner autenticado).
+     *
+     * @param {string} creatorId
+     * @param {{ includePrivate?: boolean }} [options]
+     * @returns {Promise<object[]>}
+     */
+    async findByCreatorId(creatorId, { includePrivate = false } = {}) {
+        if (!creatorId) return [];
+
+        const selectFields = `
+            ${RAG_DASHBOARD_NODE_FIELDS},
+            creator:users!creator_id (id, username, avatar_style, avatar_seed, avatar_url),
+            config:rag_configs (${RAG_DASHBOARD_PUBLIC_CONFIG_FIELDS}),
+            dataSources:data_sources (${DATA_SOURCE_PUBLIC_FIELDS}),
+            tools:tools (${TOOL_PUBLIC_CARD_FIELDS})
+        `;
+
+        let query = this.supabase
+            .from(this.table)
+            .select(selectFields)
+            .eq('creator_id', creatorId);
+
+        if (!includePrivate) {
+            query = query.eq('visibility', 'public');
+        }
+
+        const { data, error } = await query.order('created_at', { ascending: false });
+
+        this._throwIfError(error, `findByCreatorId(${creatorId})`);
+
+        return (data || []).map((row) => ({
+            ...row,
+            config: this.normalizeDashboardPublicConfig(row.config),
+            dataSources: Array.isArray(row.dataSources)
+                ? row.dataSources.filter((ds) => ds?.status !== 'uploading')
+                : row.dataSources,
+        }));
+    }
+
+    /**
      * Obtiene todos los nodos RAG (públicos y privados) pertenecientes a un propietario
      * para superponer su vista `{ isOwner: true }` sobre el snapshot público cacheado.
      *

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Cpu, Trash2, PlusCircle } from "lucide-react";
-import { getProviderOptions, getProviderModelIds } from "@/data/modelRegistry";
+import { useProviderOptions, useProviderModelIds } from "@/hooks/useRegistry";
 import { useLanguage } from "@/context/LanguageContext";
 
 interface EvalModel {
@@ -20,8 +20,6 @@ interface EvaluationModelsPanelProps {
   onDelete: (modelId: string) => Promise<void>;
 }
 
-const PROVIDERS = getProviderOptions();
-
 export function EvaluationModelsPanel({
   models,
   isUpdating,
@@ -29,26 +27,30 @@ export function EvaluationModelsPanel({
   onDelete,
 }: EvaluationModelsPanelProps) {
   const { t } = useLanguage();
+  const providers = useProviderOptions();
+  const providerModelIds = useProviderModelIds();
   const [showForm, setShowForm] = useState(false);
   const [provider, setProvider] = useState("deepseek");
   const [modelName, setModelName] = useState("");
   const [apiKey, setApiKey] = useState("");
 
   useEffect(() => {
-    const models = getProviderModelIds();
-    setModelName(models[provider]?.[0] || "");
-  }, [provider]);
+    setModelName((prev) => {
+      const list = providerModelIds[provider] || [];
+      return list.includes(prev) ? prev : list[0] || "";
+    });
+  }, [provider, providerModelIds]);
 
   const handleAdd = async () => {
     if (!modelName || !apiKey) return;
     await onAdd({ provider, modelName, apiKey });
     setProvider("deepseek");
-    setModelName("");
+    setModelName(providerModelIds["deepseek"]?.[0] || "");
     setApiKey("");
     setShowForm(false);
   };
 
-  const providerLabel = (p: string) => PROVIDERS.find((x) => x.value === p)?.label || p;
+  const providerLabel = (p: string) => providers.find((x) => x.value === p)?.label || p;
 
   return (
     <div className="mb-6">
@@ -95,7 +97,7 @@ export function EvaluationModelsPanel({
               onChange={(e) => setProvider(e.target.value)}
               className="w-full rounded-sm border border-white/10 bg-[#111114] p-2 text-xs text-white outline-none focus:border-[var(--accent-cyan)]"
             >
-              {PROVIDERS.map((p) => (
+              {providers.map((p) => (
                 <option key={p.value} value={p.value} className="bg-[#111114]">
                   {p.label}
                 </option>
@@ -106,7 +108,7 @@ export function EvaluationModelsPanel({
               onChange={(e) => setModelName(e.target.value)}
               className="w-full rounded-sm border border-white/10 bg-[#111114] p-2 text-xs text-white outline-none focus:border-[var(--accent-cyan)]"
             >
-              {(getProviderModelIds()[provider] || []).map(m => (
+              {(providerModelIds[provider] || []).map(m => (
                 <option key={m} value={m} className="bg-[#111114]">
                   {m}
                 </option>

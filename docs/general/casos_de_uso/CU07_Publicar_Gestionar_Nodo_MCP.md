@@ -44,6 +44,7 @@ relacionado con
 - **Autorización sin roles UI:** Solo se valida identidad JWT y propiedad (`creator_id === userId`), sin chequeos de rol `Tecnico`/`Consumidor`.
 - **Anti-Mass Assignment:** Campos protegidos (`is_verified`, `total_calls`, `unique_users`, `avg_response_ms`, `revenue_generated_cents`, `creator_id`) son inmutables desde API.
 - **Límites operativos:** `timeout_ms <= 30000`, `runtime = 'external-http'` forzado y paginación acotada a `limit <= 50`.
+- **Hardening de Identidad y Anti-SSRF (Fase 1, 2026-12-30):** `McpController` estandarizado a precedencia `req.user?.id || req.user?.sub` sobre `req.user` sellado por `authorize.js` (`D01`), y validación de `endpoint_url` vía `SsrfValidator` con `ipaddr.js` (`D02`).
 
 ---
 
@@ -625,6 +626,6 @@ sequenceDiagram
 | **[02_Vercel_Edge_CDN](../Recursos_hardware/02_Vercel_Edge_CDN.md)** | Sirve frontend estático y hace *rewrite* de `/api/mcp/*` hacia el backend. | Timeout proxy Edge; payload JSON liviano. |
 | **[03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md)** | Ejecuta `control_PublicarNodoMCP`, validación AJV de `input_schema` y resolución DNS SSRF. | `plan: starter` (512 MB RAM); `timeout_ms <= 30000` en nodos registrados. |
 | **[06_Supabase_Cloud](../Recursos_hardware/06_Supabase_Cloud.md)** | Persiste `mcp_nodes`, consulta `mcp_usage_log`/`mcp_votes` y registra `audit_logs`. | Paginación acotada (`limit <= 50`) para evitar truncamiento de 1,000 filas de PostgREST y cuidar Supavisor (`60` conns). |
-| **[09_Servicios_Externos_APIs](../Recursos_hardware/09_Servicios_Externos_APIs.md)** | Resolución DNS pública del `endpoint_url` durante `SsrfValidator.validateUrl`. | Bloqueo estricto de loopback, RFC1918, IPv6 privadas e IMDS (`169.254.169.254`). |
+| **[09_Servicios_Externos_APIs](../Recursos_hardware/09_Servicios_Externos_APIs.md)** | Resolución DNS pública del `endpoint_url` durante `SsrfValidator.validateUrl`. | Bloqueo estricto vía `ipaddr.js` (`D02`) de loopback, RFC1918, IPv6 privadas, IPv4-mapped/NAT64 e IMDS (`169.254.169.254`). |
 
 - **Flujos transversales:** [DS_Borde_HTTP_y_RateLimit](../diagramas_de_secuencia/DS_Borde_HTTP_y_RateLimit.md) (protección de borde HTTP `ipPreLimiter` y autenticación JWT).

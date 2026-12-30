@@ -52,7 +52,9 @@ describe('McpController.invokeMcpNode', () => {
   });
 
   it('debe invocar exitosamente un MCP Node desde el API Gateway cobrando al consumidor', async () => {
-    supabase.rpc.mockResolvedValueOnce({ data: 'usage-log-456', error: null });
+    supabase.rpc
+      .mockResolvedValueOnce({ data: 'usage-log-456', error: null })
+      .mockResolvedValueOnce({ data: { settled: true, current_status: 'success' }, error: null });
 
     const globalFetch = global.fetch;
     global.fetch = jest.fn().mockResolvedValueOnce({

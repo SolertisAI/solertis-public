@@ -13,7 +13,7 @@ import type { RagNetwork } from "@/data/rags";
 import { useChat } from "./chat/useChat";
 import { ChatHistory } from "./chat/ChatHistory";
 import { AboutNodeDialog } from "./AboutNodeDialog";
-import { getProviderOptions, getProviderModelIds } from "@/data/modelRegistry";
+import { useProviderOptions, useProviderModelIds } from "@/hooks/useRegistry";
 import { useGatewayKey } from "@/hooks/useGatewayKey";
 import { useLanguage } from "@/context/LanguageContext";
 import { useAuth } from "@/context/AuthContext";
@@ -36,6 +36,8 @@ export function ChatView({ node, onBack, onStarToggle }: ChatViewProps) {
   const { t } = useLanguage();
   const { isGuest } = useAuth();
   const { requireAuth } = useGuestGuard();
+  const providerOptions = useProviderOptions();
+  const providerModelIds = useProviderModelIds();
   const [activeTab, setActiveTab] = useState<ConsumerTab>("chat");
   const chat = useChat({ node, onStarToggle });
   const gateway = useGatewayKey(node.id);
@@ -97,6 +99,7 @@ El RAG se llama "${node.title}"${node.shortDescription ? `: ${node.shortDescript
           </div>
         </div>
         <button onClick={chat.handleToggleStar} disabled={chat.starLoading}
+          aria-label={chat.starred ? t("dashboard.chat.unstar") : t("dashboard.chat.star")}
           title={chat.starred ? t("dashboard.chat.unstar") : t("dashboard.chat.star")}
           className={`mono flex items-center gap-1.5 border px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider transition-all hover:scale-105 active:scale-95 disabled:opacity-50 ${
             chat.starred ? "border-amber-500 bg-amber-500/15 text-amber-400 hover:text-amber-300" : "border-white/10 bg-white/5 text-white/40 hover:border-amber-500 hover:text-amber-400"
@@ -155,9 +158,9 @@ El RAG se llama "${node.title}"${node.shortDescription ? `: ${node.shortDescript
             <div className="space-y-3 border-b border-white/5 pb-4">
               <span className="mono text-[8px] font-black uppercase tracking-widest text-[var(--accent-cyan)]/60">{">> YOUR INFERENCE MODEL"}</span>
               <div className="space-y-2">
-                <div className="border border-white/5 bg-black/40 p-2.5 space-y-1.5"><span className="mono text-[8px] text-white/40 block">PROVIDER</span><select value={chat.consumerProvider} onChange={(e) => { chat.setConsumerProvider(e.target.value); const models = getProviderModelIds()[e.target.value] || []; if (models.length > 0) chat.setConsumerModel(models[0]); }} className="w-full bg-[#111114] border border-white/10 rounded-sm px-2 py-1.5 mono text-[10px] text-white outline-none focus:border-[var(--accent-cyan)] cursor-pointer">{getProviderOptions().map(p => <option key={p.value} value={p.value}>{p.label}</option>)}</select></div>
-                <div className="border border-white/5 bg-black/40 p-2.5 space-y-1.5"><span className="mono text-[8px] text-white/40 block">MODEL</span><select value={chat.consumerModel} onChange={(e) => chat.setConsumerModel(e.target.value)} className="w-full bg-[#111114] border border-white/10 rounded-sm px-2 py-1.5 mono text-[10px] text-white outline-none focus:border-[var(--accent-cyan)] cursor-pointer">{(getProviderModelIds()[chat.consumerProvider] || []).map(m => <option key={m} value={m}>{m}</option>)}</select></div>
-                <div className="border border-white/5 bg-black/40 p-2.5 space-y-1.5"><span className="mono text-[8px] text-white/40 block">API KEY</span><div className="relative"><input type={showConsumerKey ? "text" : "password"} placeholder="sk-••••••••" value={chat.consumerApiKey} onChange={(e) => chat.setConsumerApiKey(e.target.value)} className="w-full bg-transparent border border-white/10 rounded-sm px-2 py-1.5 pr-8 mono text-[10px] text-white outline-none focus:border-[var(--accent-cyan)] placeholder:text-white/20" /><button onClick={() => setShowConsumerKey(v => !v)} className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white/70">{showConsumerKey ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}</button></div><p className="mono text-[7px] text-white/20 leading-relaxed">{t("dashboard.chat.apiKeyDisclaimer")}</p></div>
+                <div className="border border-white/5 bg-black/40 p-2.5 space-y-1.5"><label htmlFor="chat-consumer-provider" className="mono text-[8px] text-white/40 block">PROVIDER</label><select id="chat-consumer-provider" name="consumerProvider" value={chat.consumerProvider} onChange={(e) => { chat.setConsumerProvider(e.target.value); const models = providerModelIds[e.target.value] || []; if (models.length > 0) chat.setConsumerModel(models[0]); }} className="w-full bg-[#111114] border border-white/10 rounded-sm px-2 py-1.5 mono text-[10px] text-white outline-none focus:border-[var(--accent-cyan)] cursor-pointer">{providerOptions.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}</select></div>
+                <div className="border border-white/5 bg-black/40 p-2.5 space-y-1.5"><label htmlFor="chat-consumer-model" className="mono text-[8px] text-white/40 block">MODEL</label><select id="chat-consumer-model" name="consumerModel" value={chat.consumerModel} onChange={(e) => chat.setConsumerModel(e.target.value)} className="w-full bg-[#111114] border border-white/10 rounded-sm px-2 py-1.5 mono text-[10px] text-white outline-none focus:border-[var(--accent-cyan)] cursor-pointer">{(providerModelIds[chat.consumerProvider] || []).map(m => <option key={m} value={m}>{m}</option>)}</select></div>
+                <div className="border border-white/5 bg-black/40 p-2.5 space-y-1.5"><label htmlFor="chat-consumer-api-key" className="mono text-[8px] text-white/40 block">API KEY</label><div className="relative"><input id="chat-consumer-api-key" name="consumerApiKey" type={showConsumerKey ? "text" : "password"} placeholder="sk-••••••••" value={chat.consumerApiKey} onChange={(e) => chat.setConsumerApiKey(e.target.value)} className="w-full bg-transparent border border-white/10 rounded-sm px-2 py-1.5 pr-8 mono text-[10px] text-white outline-none focus:border-[var(--accent-cyan)] placeholder:text-white/20" /><button type="button" aria-label={showConsumerKey ? "Ocultar API key" : "Mostrar API key"} onClick={() => setShowConsumerKey(v => !v)} className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white/70">{showConsumerKey ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}</button></div><p className="mono text-[7px] text-white/20 leading-relaxed">{t("dashboard.chat.apiKeyDisclaimer")}</p></div>
               </div>
             </div>
           )}
@@ -206,7 +209,7 @@ El RAG se llama "${node.title}"${node.shortDescription ? `: ${node.shortDescript
               <ChatHistory messages={chat.messages} isTyping={chat.isTyping} scrollRef={chat.scrollRef} ragId={node.id} />
               <div className="border-t border-border/60 bg-card/80 backdrop-blur-sm px-4 sm:px-6 py-3 flex-shrink-0">
                 <div className="max-w-3xl mx-auto flex items-end gap-2">
-                  <Textarea ref={chat.textareaRef} value={chat.input} onChange={(e) => chat.setInput(e.target.value)} onKeyDown={chat.handleKeyDown} placeholder={t("dashboard.chat.placeholder").replace("{title}", node.title)} className="min-h-[44px] max-h-[120px] resize-none rounded-xl border-border/60 bg-background text-sm focus-visible:ring-1 focus-visible:ring-ring" rows={1} disabled={chat.isTyping} />
+                  <Textarea id="chat-message-input" name="message" aria-label={t("dashboard.chat.placeholder").replace("{title}", node.title)} ref={chat.textareaRef} value={chat.input} onChange={(e) => chat.setInput(e.target.value)} onKeyDown={chat.handleKeyDown} placeholder={t("dashboard.chat.placeholder").replace("{title}", node.title)} className="min-h-[44px] max-h-[120px] resize-none rounded-xl border-border/60 bg-background text-sm focus-visible:ring-1 focus-visible:ring-ring" rows={1} disabled={chat.isTyping} />
                   <Button size="icon" className="h-11 w-11 rounded-xl flex-shrink-0" onClick={chat.handleSend} disabled={!chat.input.trim() || chat.isTyping} aria-label={t("dashboard.chat.send")}>{chat.isTyping ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}</Button>
                 </div>
               </div>
@@ -227,7 +230,7 @@ El RAG se llama "${node.title}"${node.shortDescription ? `: ${node.shortDescript
                     <div key={key.id} className="border border-white/10 bg-black/20 rounded-lg p-3 space-y-2">
                       <div className="flex items-center gap-2">
                         {/* El listado ya no recibe la key completa (T3): solo el prefijo legible, sin reveal ni Copy. */}
-                        <input type="text" value={key.api_key_prefix} readOnly className="flex-1 w-full bg-black/40 border border-white/10 rounded px-3 py-2 mono text-xs text-[var(--accent-cyan)] outline-none select-all" title="Prefijo de la API key (la key completa solo se muestra al crearla)" />
+                        <input id={`gateway-key-prefix-${key.id}`} name={`gatewayKeyPrefix-${key.id}`} aria-label="Prefijo de API key" type="text" value={key.api_key_prefix} readOnly className="flex-1 w-full bg-black/40 border border-white/10 rounded px-3 py-2 mono text-xs text-[var(--accent-cyan)] outline-none select-all" title="Prefijo de la API key (la key completa solo se muestra al crearla)" />
                         <Button variant="outline" size="sm" className="h-9 text-[var(--accent-red)] border-[var(--accent-red)]/30 hover:bg-[var(--accent-red)]/10" onClick={() => gateway.deleteKey(key.id)} disabled={gateway.isDeleting}>Delete</Button>
                       </div>
                       <p className="mono text-[9px] text-white/30">Created {new Date(key.created_at).toLocaleDateString()} {key.provider_name ? `• Provider: ${key.provider_name}` : ""}</p>
@@ -248,7 +251,7 @@ El RAG se llama "${node.title}"${node.shortDescription ? `: ${node.shortDescript
                   {gateway.error && (
                     <div className="border border-red-500/30 bg-red-500/10 rounded p-2.5 text-xs text-red-300 flex items-start justify-between gap-2">
                       <span className="flex-1 font-mono text-[11px] leading-snug">{gateway.error}</span>
-                      <button onClick={gateway.clearError} className="text-red-400 hover:text-white text-xs font-bold px-1">✕</button>
+                      <button type="button" aria-label="Cerrar mensaje de error" onClick={gateway.clearError} className="text-red-400 hover:text-white text-xs font-bold px-1">✕</button>
                     </div>
                   )}
 
@@ -256,7 +259,7 @@ El RAG se llama "${node.title}"${node.shortDescription ? `: ${node.shortDescript
                   {gateway.successMessage && (
                     <div className="border border-emerald-500/30 bg-emerald-500/10 rounded p-2.5 text-xs text-emerald-300 flex items-start justify-between gap-2">
                       <span className="flex-1 font-mono text-[11px] leading-snug">{gateway.successMessage}</span>
-                      <button onClick={gateway.clearSuccess} className="text-emerald-400 hover:text-white text-xs font-bold px-1">✕</button>
+                      <button type="button" aria-label="Cerrar mensaje de éxito" onClick={gateway.clearSuccess} className="text-emerald-400 hover:text-white text-xs font-bold px-1">✕</button>
                     </div>
                   )}
 
@@ -290,17 +293,17 @@ El RAG se llama "${node.title}"${node.shortDescription ? `: ${node.shortDescript
                       Connect this RAG as a native MCP server to Command Code, Claude Code, Cursor, or any MCP-compatible client.
                     </p>
                     <div className="space-y-1.5">
-                      <span className="mono text-[8px] text-white/30 block uppercase">MCP Endpoint URL</span>
+                      <label htmlFor="gateway-mcp-url" className="mono text-[8px] text-white/30 block uppercase">MCP Endpoint URL</label>
                       <div className="flex items-center gap-2">
-                        <input type="text" value={mcpUrl} readOnly
+                        <input id="gateway-mcp-url" name="mcpUrl" aria-label="MCP Endpoint URL" type="text" value={mcpUrl} readOnly
                           className="flex-1 bg-black/40 border border-white/10 rounded px-3 py-2 mono text-xs text-[var(--accent-cyan)] outline-none select-all" />
                         <Button variant="outline" size="sm" className="h-9 flex-shrink-0" onClick={() => copyToClipboard(mcpUrl)}>Copy URL</Button>
                       </div>
                     </div>
                     <div className="space-y-1.5">
-                      <span className="mono text-[8px] text-white/30 block uppercase">CLI Command</span>
+                      <label htmlFor="gateway-mcp-cmd" className="mono text-[8px] text-white/30 block uppercase">CLI Command</label>
                       <div className="flex items-center gap-2">
-                        <input type="text" value={mcpAddCmd} readOnly
+                        <input id="gateway-mcp-cmd" name="mcpCliCommand" aria-label="CLI Command" type="text" value={mcpAddCmd} readOnly
                           className="flex-1 bg-black/40 border border-white/10 rounded px-3 py-2 mono text-xs text-[var(--accent-yellow)] outline-none select-all" />
                         <Button variant="outline" size="sm" className="h-9 flex-shrink-0" onClick={() => copyToClipboard(mcpAddCmd)}>Copy</Button>
                       </div>

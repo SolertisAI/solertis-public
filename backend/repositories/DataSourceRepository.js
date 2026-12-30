@@ -8,6 +8,7 @@
  */
 
 const BaseRepository = require('./BaseRepository');
+const { SQL_SOURCE_CONFIG_INGEST_FIELDS } = require('../lib/queryHelpers');
 
 const DATA_SOURCE_COLUMNS = [
     'id',
@@ -33,6 +34,70 @@ class DataSourceRepository extends BaseRepository {
         if (supabaseClient) {
             this.supabase = supabaseClient;
         }
+    }
+
+    /**
+     * Obtiene una fuente de datos verificando que pertenezca al `rag_id` indicado.
+     * Mapea PGRST116 o ausencia de fila a un Error 404.
+     * @param {string} sourceId
+     * @param {string} ragId
+     * @returns {Promise<{id: string, rag_id: string, type: string, name: string, concepts: string}>}
+     */
+    async findByIdAndRagId(sourceId, ragId) {
+        const { data, error } = await this.supabase
+            .from(this.table)
+            .select('id, rag_id, type, name, concepts')
+            .eq('id', sourceId)
+            .eq('rag_id', ragId)
+            .single();
+
+        if (error) {
+            if (error.code === 'PGRST116') {
+                const notFound = new Error(`Fuente SQL no encontrada para ID ${sourceId} en RAG ${ragId}`);
+                notFound.statusCode = 404;
+                throw notFound;
+            }
+            this._throwIfError(error, 'findByIdAndRagId');
+        }
+        if (!data) {
+            const notFound = new Error(`Fuente SQL no encontrada para ID ${sourceId} en RAG ${ragId}`);
+            notFound.statusCode = 404;
+            throw notFound;
+        }
+        return data;
+    }
+
+    /**
+     * Verifica pertenencia de la fuente al RAG y recupera `sql_source_configs`
+     * con proyección explícita (`SQL_SOURCE_CONFIG_INGEST_FIELDS`, sin `SELECT *`).
+     * @param {string} sourceId
+     * @param {string} ragId
+     * @returns {Promise<{ dataSource: object, sqlConfig: object }>}
+     */
+    async findSqlConfigForRagSource(sourceId, ragId) {
+        const dataSource = await this.findByIdAndRagId(sourceId, ragId);
+
+        const { data: sqlConfig, error } = await this.supabase
+            .from('sql_source_configs')
+            .select(SQL_SOURCE_CONFIG_INGEST_FIELDS)
+            .eq('data_source_id', sourceId)
+            .single();
+
+        if (error) {
+            if (error.code === 'PGRST116') {
+                const notFound = new Error(`Configuración SQL no encontrada para data_source_id=${sourceId}`);
+                notFound.statusCode = 404;
+                throw notFound;
+            }
+            this._throwIfError(error, 'findSqlConfigForRagSource');
+        }
+        if (!sqlConfig) {
+            const notFound = new Error(`Configuración SQL no encontrada para data_source_id=${sourceId}`);
+            notFound.statusCode = 404;
+            throw notFound;
+        }
+
+        return { dataSource, sqlConfig };
     }
 
     /**

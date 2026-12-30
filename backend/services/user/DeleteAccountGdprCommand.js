@@ -11,6 +11,7 @@ const defaultUserRepository = require("../../repositories/UserRepository");
 const defaultApiKeyRepository = require("../../repositories/ApiKeyRepository");
 const defaultAvatarService = require("./AvatarService");
 const defaultBadgeService = require("../BadgeService");
+const { invalidateJwtUser } = require("../../lib/authHelpers");
 const logger = require("../../lib/logger");
 
 /**
@@ -318,6 +319,8 @@ class DeleteAccountGdprCommand extends AbstractGdprOperation {
       anonymizedData,
       idempotencyKey
     );
+
+    invalidateJwtUser(userId);
 
     // Paso 6: Eliminar identidad en Supabase Auth (GoTrue)
     let authDeleted = false;

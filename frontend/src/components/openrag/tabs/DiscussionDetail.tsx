@@ -80,6 +80,8 @@ export function DiscussionDetail({ discussionId, onBack }: DiscussionDetailProps
         <div className="flex gap-4">
           <div className="flex flex-col items-center gap-2">
             <button 
+              type="button"
+              aria-label={`Votar discusión (${discussion.votes} votos)`}
               onClick={handleToggleVote}
               className="flex flex-col items-center p-2 rounded hover:bg-white/5 text-white/50 hover:text-[var(--accent-cyan)] transition-colors"
             >
@@ -138,7 +140,13 @@ export function DiscussionDetail({ discussionId, onBack }: DiscussionDetailProps
 
       {/* New Comment Form */}
       <form onSubmit={handleCommentSubmit} className="mt-4 bg-[#111114] border border-white/5 p-4 rounded-sm flex flex-col gap-3">
+         <label htmlFor="discussion-new-comment" className="sr-only">
+           Escribe un comentario
+         </label>
          <textarea
+           id="discussion-new-comment"
+           name="comment"
+           aria-label="Escribe un comentario"
            value={newComment}
            onChange={(e) => setNewComment(e.target.value)}
            placeholder="Leave a comment..."

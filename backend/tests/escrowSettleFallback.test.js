@@ -125,10 +125,18 @@ const { supabase } = (() => {
                 }
                 if (fnName === 'atomic_settle_chat_escrow_with_fee') {
                     // Comportamiento controlable por el test:
-                    //  'throw'   → error de red/desconocida (cae al fallback manual)
-                    //  'reject'  → RPC responde success:false (409)
-                    //  'ok'      → liquidación atómica exitosa
+                    //  'throw'       → error de red (debe propagarse sin fallback)
+                    //  'db_error'    → error genérico de BD (debe propagarse sin fallback)
+                    //  'missing_rpc' → RPC ausente PGRST202 (solo test usa fallback)
+                    //  'reject'      → RPC responde success:false (409)
+                    //  'ok'          → liquidación atómica exitosa
                     if (mockDb.__settleRpc === 'throw') throw new Error('Red timeout simulada');
+                    if (mockDb.__settleRpc === 'db_error') {
+                        return { data: null, error: { code: '08006', message: 'connection failure' } };
+                    }
+                    if (mockDb.__settleRpc === 'missing_rpc') {
+                        return { data: null, error: { code: mockDb.__missingRpcCode || 'PGRST202', message: 'Could not find the function' } };
+                    }
                     if (mockDb.__settleRpc === 'reject') {
                         return { data: { success: false, error: 'Escrow not found or already settled' }, error: null };
                     }
@@ -171,6 +179,7 @@ const { supabase } = (() => {
                 mockDb.escrow_holds.length = 0;
                 mockDb.transactions.length = 0;
                 mockDb.__settleRpc = 'ok';
+                mockDb.__missingRpcCode = 'PGRST202';
                 mockBuilders.length = 0;
             },
         };
@@ -249,8 +258,28 @@ describe('EscrowRepository.settleHold — fallback atómico-condicional (Fix C1)
         expect(mockDb.escrow_holds.find(h => h.id === hold.hold.id).status).toBe('held');
     });
 
-    test('b) si la RPC falla (throw), el fallback hace UPDATE condicional con .eq(status,held) y reembolsa el sobrante', async () => {
+    test('b0) si la RPC falla por red (throw) o error genérico de BD, propaga el error SIN caer al fallback JS', async () => {
+        const hold = await EscrowRepository.createHold('u-consumer', 200, 'rag-1', 'Escrow hold');
+
         mockDb.__settleRpc = 'throw';
+        await expect(
+            EscrowRepository.settleHold(hold.hold.id, 'u-consumer', 150, 'rag-1', 15, null)
+        ).rejects.toThrow(/Red timeout simulada/);
+
+        mockDb.__settleRpc = 'db_error';
+        await expect(
+            EscrowRepository.settleHold(hold.hold.id, 'u-consumer', 150, 'rag-1', 15, null)
+        ).rejects.toThrow(/connection failure/);
+
+        // Ningún UPDATE manual sobre escrow_holds
+        const updateBuilders = mockBuilders.filter(b => b.table === 'escrow_holds' && b.updateData);
+        expect(updateBuilders).toHaveLength(0);
+        expect(mockDb.escrow_holds.find(h => h.id === hold.hold.id).status).toBe('held');
+    });
+
+    test('b) si la RPC no existe (PGRST202/42883) en NODE_ENV=test, el fallback hace UPDATE condicional con .eq(status,held) y reembolsa el sobrante', async () => {
+        mockDb.__settleRpc = 'missing_rpc';
+        mockDb.__missingRpcCode = 'PGRST202';
         const hold = await EscrowRepository.createHold('u-consumer', 200, 'rag-1', 'Escrow hold');
 
         const result = await EscrowRepository.settleHold(
@@ -283,8 +312,9 @@ describe('EscrowRepository.settleHold — fallback atómico-condicional (Fix C1)
         });
     });
 
-    test('b3) si no hay sobrante (estimated == real), el fallback NO llama atomic_refund_credits', async () => {
-        mockDb.__settleRpc = 'throw';
+    test('b3) si no hay sobrante (estimated == real), el fallback (42883 en test) NO llama atomic_refund_credits', async () => {
+        mockDb.__settleRpc = 'missing_rpc';
+        mockDb.__missingRpcCode = '42883';
         const hold = await EscrowRepository.createHold('u-consumer', 200, 'rag-1', 'Escrow hold');
 
         const result = await EscrowRepository.settleHold(
@@ -298,8 +328,8 @@ describe('EscrowRepository.settleHold — fallback atómico-condicional (Fix C1)
         expect(mockDb.users.find(u => u.id === 'u-consumer').credits).toBe(800);
     });
 
-    test('c) si el hold ya no está held (update retorna null), lanza 409 y NO pisa estado ajeno', async () => {
-        mockDb.__settleRpc = 'throw';
+    test('c) si el hold ya no está held (update retorna null en fallback test+PGRST202), lanza 409 y NO pisa estado ajeno', async () => {
+        mockDb.__settleRpc = 'missing_rpc';
         // Hold ya liquidado por otra operación (retry concurrente / reconciliación)
         mockDb.escrow_holds.push({
             id: 'hold-ya-settled',
@@ -327,6 +357,23 @@ describe('EscrowRepository.settleHold — fallback atómico-condicional (Fix C1)
         // NO reembolsó el sobrante (no debe acreditar de más)
         expect(mockDb.users.find(u => u.id === 'u-consumer').credits).toBe(1000);
         expect(supabase.rpc).not.toHaveBeenCalledWith('atomic_refund_credits', expect.anything());
+    });
+
+    test('c2) en NODE_ENV=production, incluso PGRST202/42883 propaga el error sin fallback JS', async () => {
+        mockDb.__settleRpc = 'missing_rpc';
+        mockDb.__missingRpcCode = '42883';
+        const hold = await EscrowRepository.createHold('u-consumer', 200, 'rag-1', 'Escrow hold');
+        const prevEnv = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'production';
+        try {
+            await expect(
+                EscrowRepository.settleHold(hold.hold.id, 'u-consumer', 150, 'rag-1', 15, null)
+            ).rejects.toThrow(/Could not find the function/);
+        } finally {
+            process.env.NODE_ENV = prevEnv;
+        }
+        const updateBuilders = mockBuilders.filter(b => b.table === 'escrow_holds' && b.updateData);
+        expect(updateBuilders).toHaveLength(0);
     });
 });
 

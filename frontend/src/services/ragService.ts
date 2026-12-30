@@ -24,10 +24,57 @@ import type {
   ApiChatSession,
   ApiDashboardResponse,
   ApiRagNode,
+  ApiRagConfig,
   EvalDetailResult,
   CommunityBenchmarkSearchResult,
 } from "@/types/api";
 import type { CreateRagForm } from "@/data/create-rag";
+
+export interface CommunityCapacitySummary {
+  available: boolean;
+  communityConfigured: boolean;
+  waitlistRequired: boolean;
+  hardCapRatio: number;
+  usagePercent: number;
+  global: {
+    usedBytes: number;
+    maxBytes: number;
+    hardCapBytes: number;
+    usedNodes: number;
+    maxNodes: number;
+    hardCapNodes: number;
+    activeRags: number;
+    waitlistCount: number;
+  };
+  userQuota: {
+    usedBytes: number;
+    maxBytes: number;
+    usedNodes: number;
+    maxNodes: number;
+    usedRags: number;
+    maxRags: number;
+  };
+}
+
+export interface JobStatusRecord {
+  id: string;
+  type: string;
+  status: string;
+  progress: number;
+  output: Record<string, unknown> | null;
+  error: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface EvaluationModelRecord {
+  id: string;
+  provider: string;
+  model_name: string;
+  created_at: string;
+}
+
+const DEFAULT_CHAT_STREAM_IDLE_TIMEOUT_MS = 45_000;
 
 export interface RAGApiKey {
   id: string;
@@ -63,32 +110,8 @@ export const ragService = {
   },
 
   /** GET /api/rags/community-capacity */
-  async getCommunityCapacity(): Promise<{
-    available: boolean;
-    communityConfigured: boolean;
-    waitlistRequired: boolean;
-    hardCapRatio: number;
-    usagePercent: number;
-    global: {
-      usedBytes: number;
-      maxBytes: number;
-      hardCapBytes: number;
-      usedNodes: number;
-      maxNodes: number;
-      hardCapNodes: number;
-      activeRags: number;
-      waitlistCount: number;
-    };
-    userQuota: {
-      usedBytes: number;
-      maxBytes: number;
-      usedNodes: number;
-      maxNodes: number;
-      usedRags: number;
-      maxRags: number;
-    };
-  }> {
-    const res = await apiRequest<{ status: string; data: any }>("/rags/community-capacity");
+  async getCommunityCapacity(): Promise<CommunityCapacitySummary> {
+    const res = await apiRequest<{ status: string; data: CommunityCapacitySummary }>("/rags/community-capacity");
     return res.data;
   },
 
@@ -127,7 +150,7 @@ export const ragService = {
   },
 
   /** PATCH /api/rags/:id/models */
-  async updateModels(id: string, models: any): Promise<void> {
+  async updateModels<T extends object>(id: string, models: T): Promise<void> {
     await apiRequest(`/rags/${encodeURIComponent(id)}/models`, {
       method: "PATCH",
       body: models,
@@ -143,7 +166,7 @@ export const ragService = {
   },
 
   /** PATCH /api/rags/:id/ragas-metrics */
-  async updateRagasMetrics(id: string, ragasMetrics: any): Promise<void> {
+  async updateRagasMetrics<T extends object>(id: string, ragasMetrics: T): Promise<void> {
     await apiRequest(`/rags/${encodeURIComponent(id)}/ragas-metrics`, {
       method: "PATCH",
       body: { ragasMetrics },
@@ -159,7 +182,7 @@ export const ragService = {
   },
 
   /** PATCH /api/rags/:id/advanced-config */
-  async updateAdvancedConfig(id: string, updates: Record<string, any>): Promise<void> {
+  async updateAdvancedConfig(id: string, updates: Record<string, unknown>): Promise<void> {
     await apiRequest(`/rags/${encodeURIComponent(id)}/advanced-config`, {
       method: "PATCH",
       body: updates,
@@ -167,7 +190,10 @@ export const ragService = {
   },
 
   /** PATCH /api/rags/:id/structured-about */
-  async updateStructuredDescription(id: string, structuredDescription: any): Promise<void> {
+  async updateStructuredDescription(
+    id: string,
+    structuredDescription: NonNullable<ApiRagNode["structured_description"]> | Record<string, unknown>
+  ): Promise<void> {
     await apiRequest(`/rags/${encodeURIComponent(id)}/structured-about`, {
       method: "PATCH",
       body: { structuredDescription },
@@ -186,14 +212,14 @@ export const ragService = {
     message: string;
     data: {
       rag: ApiRagNode;
-      config: any;
+      config: ApiRagConfig;
     };
   }> {
     return apiRequest("/rags", { method: "POST", body: form, timeoutMs: 60000 });
   },
 
   /** POST /api/rags/:id/sources */
-  async addSource(ragId: string, sourceData: any): Promise<any> {
+  async addSource<T extends object>(ragId: string, sourceData: T): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/sources`, {
       method: "POST",
       body: sourceData,
@@ -303,7 +329,7 @@ export const ragService = {
   },
 
   /** DELETE /api/rags/:id/sources/:sourceId */
-  async deleteSource(ragId: string, sourceId: string): Promise<any> {
+  async deleteSource(ragId: string, sourceId: string): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/sources/${encodeURIComponent(sourceId)}`, {
       method: "DELETE",
     });
@@ -319,37 +345,37 @@ export const ragService = {
   },
 
   /** POST /api/rags/:id/tools */
-  async addTool(ragId: string, toolData: any): Promise<any> {
+  async addTool<T extends object>(ragId: string, toolData: T): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/tools`, { method: "POST", body: toolData });
   },
 
   /** DELETE /api/rags/:id/tools/:toolId */
-  async deleteTool(ragId: string, toolId: string): Promise<any> {
+  async deleteTool(ragId: string, toolId: string): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/tools/${encodeURIComponent(toolId)}`, { method: "DELETE" });
   },
 
   /** POST /api/rags/:id/prompts */
-  async addPrompt(ragId: string, promptData: any): Promise<any> {
+  async addPrompt<T extends object>(ragId: string, promptData: T): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/prompts`, { method: "POST", body: promptData });
   },
 
   /** DELETE /api/rags/:id/prompts/:index */
-  async deletePrompt(ragId: string, index: number): Promise<any> {
+  async deletePrompt(ragId: string, index: number): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/prompts/${index}`, { method: "DELETE" });
   },
 
   /** POST /api/rags/:id/skills */
-  async addSkill(ragId: string, skill: { name: string; description: string; content: string }): Promise<any> {
+  async addSkill(ragId: string, skill: { name: string; description: string; content: string }): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/skills`, { method: "POST", body: skill });
   },
 
   /** DELETE /api/rags/:id/skills/:skillId */
-  async deleteSkill(ragId: string, skillId: string): Promise<any> {
+  async deleteSkill(ragId: string, skillId: string): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/skills/${encodeURIComponent(skillId)}`, { method: "DELETE" });
   },
 
   /** PATCH /api/rags/:id/about */
-  async updateAbout(ragId: string, longDescription: string): Promise<any> {
+  async updateAbout(ragId: string, longDescription: string): Promise<Record<string, unknown>> {
     return apiRequest(`/rags/${encodeURIComponent(ragId)}/about`, { method: "PATCH", body: { longDescription } });
   },
 
@@ -384,6 +410,7 @@ export const ragService = {
       onComplete?: (response: ApiChatResponse) => void;
       signal?: AbortSignal;
       idempotencyKey?: string;
+      idleTimeoutMs?: number;
     } = {},
   ): Promise<ApiChatResponse> {
     const path = `/rags/${encodeURIComponent(ragId)}/chat`;
@@ -398,108 +425,217 @@ export const ragService = {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const res = await fetch(url, {
-      method: "POST",
-      credentials: "include",
-      headers,
-      body: JSON.stringify({ ...req, rag_id: ragId, stream: true }),
-      signal: callbacks.signal,
-    });
+    const idleTimeoutMs = callbacks.idleTimeoutMs ?? DEFAULT_CHAT_STREAM_IDLE_TIMEOUT_MS;
+    const streamController = new AbortController();
+    const callerSignal = callbacks.signal;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
 
-    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    const createStreamTimeoutError = () => {
+      const err = new Error(
+        `La transmisión del chat excedió el tiempo de inactividad (${idleTimeoutMs}ms).`,
+      ) as Error & { code: string };
+      err.name = "TimeoutError";
+      err.code = "STREAM_TIMEOUT";
+      return err;
+    };
 
-    if (!res.ok) {
-      let errBody: Record<string, unknown> = {};
-      if (contentType.includes("application/json")) {
-        try {
-          errBody = await res.json();
-        } catch {
-          // ignore parse error
-        }
+    const clearIdleTimer = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
       }
-      const message =
-        (typeof errBody.message === "string" && errBody.message) ||
-        (typeof errBody.error === "string" && errBody.error) ||
-        (typeof errBody.mensaje === "string" && errBody.mensaje) ||
-        `HTTP ${res.status}`;
-      throw new ApiRequestError({
-        message,
-        error: typeof errBody.error === "string" ? errBody.error : "CHAT_ERROR",
-        mensaje: message,
-        statusCode: typeof errBody.statusCode === "number" ? errBody.statusCode : res.status,
-        timestamp: new Date().toISOString(),
-        path,
-      });
+    };
+
+    const resetIdleTimer = () => {
+      clearIdleTimer();
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        streamController.abort(createStreamTimeoutError());
+      }, idleTimeoutMs);
+    };
+
+    const onCallerAbort = () => {
+      streamController.abort(
+        callerSignal?.reason ?? new DOMException("The operation was aborted.", "AbortError"),
+      );
+    };
+
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        onCallerAbort();
+      } else {
+        callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+      }
     }
 
-    // Fallback limpio si el backend respondió JSON síncrono (BufferedJsonObserver o cache idempotente)
-    if (contentType.includes("application/json") || !res.body) {
-      const json = (await res.json()) as ApiChatResponse;
-      if (json.data?.answer) {
-        callbacks.onToken?.(json.data.answer);
-      }
-      callbacks.onComplete?.(json);
-      return json;
-    }
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let completedCleanly = false;
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    let fullAnswer = "";
-    let finalResponse: ApiChatResponse | null = null;
-
-    const processFrame = (rawFrame: string) => {
-      const lines = rawFrame.split(/\r?\n/);
-      let eventName = "message";
-      const dataLines: string[] = [];
-
-      for (const line of lines) {
-        if (!line || line.startsWith(":")) continue; // keep-alive ping/comments
-        if (line.startsWith("event:")) {
-          eventName = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trimStart());
-        }
-      }
-
-      if (dataLines.length === 0) return;
-      const rawData = dataLines.join("\n");
-      if (rawData === "[DONE]") return;
-
-      let parsed: Record<string, unknown>;
+    try {
+      resetIdleTimer();
+      let res: Response;
       try {
-        parsed = JSON.parse(rawData);
-      } catch {
-        return;
+        res = await fetch(url, {
+          method: "POST",
+          credentials: "include",
+          headers,
+          body: JSON.stringify({ ...req, rag_id: ragId, stream: true }),
+          signal: streamController.signal,
+        });
+      } catch (err) {
+        if (timedOut) {
+          throw createStreamTimeoutError();
+        }
+        throw err;
       }
 
-      if (eventName === "token" && typeof parsed.token === "string") {
-        fullAnswer += parsed.token;
-        callbacks.onToken?.(parsed.token);
-      } else if (eventName === "complete") {
-        finalResponse = parsed as unknown as ApiChatResponse;
-        callbacks.onComplete?.(finalResponse);
-      } else if (eventName === "error") {
+      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+
+      if (!res.ok) {
+        let errBody: Record<string, unknown> = {};
+        if (contentType.includes("application/json")) {
+          try {
+            errBody = await res.json();
+          } catch {
+            // ignore parse error
+          }
+        }
         const message =
-          typeof parsed.error === "string"
-            ? parsed.error
-            : "Error en inferencia RAG";
-        const statusCode =
-          typeof parsed.statusCode === "number" ? parsed.statusCode : 500;
+          (typeof errBody.message === "string" && errBody.message) ||
+          (typeof errBody.error === "string" && errBody.error) ||
+          (typeof errBody.mensaje === "string" && errBody.mensaje) ||
+          `HTTP ${res.status}`;
         throw new ApiRequestError({
           message,
-          error: "STREAM_ERROR",
+          error: typeof errBody.error === "string" ? errBody.error : "CHAT_ERROR",
           mensaje: message,
-          statusCode,
+          statusCode: typeof errBody.statusCode === "number" ? errBody.statusCode : res.status,
           timestamp: new Date().toISOString(),
           path,
         });
       }
-    };
 
-    try {
+      // Fallback limpio si el backend respondió JSON síncrono (BufferedJsonObserver o cache idempotente)
+      if (contentType.includes("application/json") || !res.body) {
+        const json = (await res.json()) as ApiChatResponse;
+        if (json.data?.answer) {
+          callbacks.onToken?.(json.data.answer);
+        }
+        callbacks.onComplete?.(json);
+        return json;
+      }
+
+      reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let fullAnswer = "";
+      let finalResponse: ApiChatResponse | null = null;
+      let receivedTerminalEvent = false;
+
+      const readChunkWithSignal = () =>
+        new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+          let settled = false;
+
+          const cleanup = () => {
+            streamController.signal.removeEventListener("abort", onAbort);
+          };
+
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            if (timedOut) {
+              reject(createStreamTimeoutError());
+            } else {
+              reject(
+                streamController.signal.reason ??
+                  new DOMException("The operation was aborted.", "AbortError"),
+              );
+            }
+          };
+
+          if (streamController.signal.aborted) {
+            onAbort();
+            return;
+          }
+
+          streamController.signal.addEventListener("abort", onAbort, { once: true });
+
+          reader!.read().then(
+            (result) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve(result);
+            },
+            (err) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              reject(timedOut ? createStreamTimeoutError() : err);
+            },
+          );
+        });
+
+      const processFrame = (rawFrame: string) => {
+        const lines = rawFrame.split(/\r?\n/);
+        let eventName = "message";
+        const dataLines: string[] = [];
+
+        for (const line of lines) {
+          if (!line || line.startsWith(":")) continue; // keep-alive ping/comments
+          if (line.startsWith("event:")) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+
+        if (dataLines.length === 0) return;
+        const rawData = dataLines.join("\n");
+        if (rawData === "[DONE]") {
+          receivedTerminalEvent = true;
+          return;
+        }
+
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(rawData);
+        } catch {
+          return;
+        }
+
+        if (eventName === "token" && typeof parsed.token === "string") {
+          fullAnswer += parsed.token;
+          callbacks.onToken?.(parsed.token);
+        } else if (eventName === "complete") {
+          receivedTerminalEvent = true;
+          finalResponse = parsed as unknown as ApiChatResponse;
+          callbacks.onComplete?.(finalResponse);
+        } else if (eventName === "error") {
+          receivedTerminalEvent = true;
+          const message =
+            typeof parsed.error === "string"
+              ? parsed.error
+              : "Error en inferencia RAG";
+          const statusCode =
+            typeof parsed.statusCode === "number" ? parsed.statusCode : 500;
+          throw new ApiRequestError({
+            message,
+            error: "STREAM_ERROR",
+            mensaje: message,
+            statusCode,
+            timestamp: new Date().toISOString(),
+            path,
+          });
+        }
+      };
+
       while (true) {
-        const { value, done } = await reader.read();
+        resetIdleTimer();
+        const { value, done } = await readChunkWithSignal();
+        resetIdleTimer();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
 
@@ -517,22 +653,41 @@ export const ragService = {
       if (buffer.trim()) {
         processFrame(buffer);
       }
+
+      completedCleanly = true;
+
+      if (!receivedTerminalEvent) {
+        const err = new Error(
+          "La transmisión del chat se interrumpió antes de completarse.",
+        ) as Error & { code: string };
+        err.code = "STREAM_TRUNCATED";
+        throw err;
+      }
+
+      if (finalResponse) {
+        return finalResponse;
+      }
+
+      const fallback: ApiChatResponse = {
+        message: "Inferencia exitosa.",
+        data: {
+          answer: fullAnswer,
+        },
+      };
+      callbacks.onComplete?.(fallback);
+      return fallback;
     } finally {
-      reader.releaseLock();
+      clearIdleTimer();
+      if (callerSignal) {
+        callerSignal.removeEventListener("abort", onCallerAbort);
+      }
+      if (reader) {
+        if (!completedCleanly && typeof reader.cancel === "function") {
+          await reader.cancel().catch(() => {});
+        }
+        reader.releaseLock();
+      }
     }
-
-    if (finalResponse) {
-      return finalResponse;
-    }
-
-    const fallback: ApiChatResponse = {
-      message: "Inferencia exitosa.",
-      data: {
-        answer: fullAnswer,
-      },
-    };
-    callbacks.onComplete?.(fallback);
-    return fallback;
   },
 
   /** GET /api/rags/:id/sessions — lista sesiones persistentes del usuario (CU08) */
@@ -634,7 +789,7 @@ export const ragService = {
   },
 
   /** PUT /api/rags/:id/questions */
-  async updateQuestions(ragId: string, questions: any[]): Promise<void> {
+  async updateQuestions(ragId: string, questions: unknown[]): Promise<void> {
     await apiRequest(`/rags/${encodeURIComponent(ragId)}/questions`, {
       method: "PUT",
       body: { questions },
@@ -659,18 +814,9 @@ export const ragService = {
    * GET /api/jobs/:jobId
    * Polling de estado de trabajos asíncronos.
    */
-  async getJobStatus(jobId: string): Promise<{
-    id: string;
-    type: string;
-    status: string;
-    progress: number;
-    output: any;
-    error: string | null;
-    createdAt: string;
-    completedAt: string | null;
-  } | null> {
+  async getJobStatus(jobId: string): Promise<JobStatusRecord | null> {
     try {
-      const res = await apiRequest<{ data: any }>(`/jobs/${jobId}`);
+      const res = await apiRequest<{ data: JobStatusRecord }>(`/jobs/${jobId}`);
       return res.data;
     } catch {
       return null;
@@ -712,14 +858,14 @@ export const ragService = {
   },
 
   /** GET /api/rags/:id/evaluation-models */
-  async getEvaluationModels(ragId: string): Promise<{ id: string; provider: string; model_name: string; created_at: string }[]> {
-    const res = await apiRequest<{ data: any[] }>(`/rags/${encodeURIComponent(ragId)}/evaluation-models`);
+  async getEvaluationModels(ragId: string): Promise<EvaluationModelRecord[]> {
+    const res = await apiRequest<{ data: EvaluationModelRecord[] }>(`/rags/${encodeURIComponent(ragId)}/evaluation-models`);
     return res.data;
   },
 
   /** POST /api/rags/:id/evaluation-models */
-  async addEvaluationModel(ragId: string, data: { provider: string; modelName: string; apiKey: string }): Promise<any> {
-    const res = await apiRequest<{ data: any }>(`/rags/${encodeURIComponent(ragId)}/evaluation-models`, {
+  async addEvaluationModel(ragId: string, data: { provider: string; modelName: string; apiKey: string }): Promise<EvaluationModelRecord> {
+    const res = await apiRequest<{ data: EvaluationModelRecord }>(`/rags/${encodeURIComponent(ragId)}/evaluation-models`, {
       method: "POST",
       body: data,
     });

@@ -109,7 +109,8 @@ const claudeChatWithTools = async (systemPrompt, messages, tools = [], opts = {}
             'x-api-key': apiKey,
             'anthropic-version': '2023-06-01'
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        ...(opts.signal ? { signal: opts.signal } : {}),
     });
 
     if (!response.ok) {

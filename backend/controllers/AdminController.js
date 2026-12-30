@@ -355,6 +355,76 @@ class AdminController {
       });
     } catch (err) { next(err); }
   }
+
+  /**
+   * GET /api/admin/queues/failed — Inspección de elementos failed/dead_letter (SUPER_ADMIN).
+   */
+  static async getFailedQueues(req, res, next) {
+    try {
+      const QueueAdminRepository = require('../repositories/QueueAdminRepository');
+      const { queue, limit } = req.query || {};
+      const parsedLimit = limit !== undefined ? parseInt(limit, 10) : 50;
+      const queues = await QueueAdminRepository.getFailedItems({
+        queue: queue || undefined,
+        limit: Number.isFinite(parsedLimit) ? parsedLimit : 50,
+      });
+      res.status(200).json({ queues });
+    } catch (err) {
+      if (err && err.statusCode === 400) {
+        return res.status(400).json({
+          error: err.message,
+          code: err.code || 'INVALID_QUEUE',
+        });
+      }
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/admin/queues/:queue/:id/replay — Reencola un elemento failed/dead_letter (SUPER_ADMIN).
+   */
+  static async replayFailedQueueItem(req, res, next) {
+    try {
+      const QueueAdminRepository = require('../repositories/QueueAdminRepository');
+      const AuditLogService = require('../services/AuditLogService');
+      const { queue, id } = req.params || {};
+
+      const result = await QueueAdminRepository.replayFailedItem(queue, id);
+      if (!result) {
+        return res.status(404).json({
+          error: `Elemento '${id}' no encontrado o no elegible para replay en cola '${queue}'.`,
+          code: 'QUEUE_ITEM_NOT_FOUND',
+        });
+      }
+
+      const authCtx = buildAuthCtx(req);
+      await AuditLogService.log({
+        userId: authCtx.adminId,
+        action: 'ADMIN_QUEUE_REPLAY',
+        resourceId: `${queue}:${id}`,
+        ipAddress: authCtx.ipAddress,
+        metadata: {
+          actorRole: authCtx.role,
+          queue,
+          itemId: id,
+          newStatus: result.item?.status || null,
+        },
+      });
+
+      res.status(200).json({
+        success: true,
+        ...result,
+      });
+    } catch (err) {
+      if (err && err.statusCode === 400) {
+        return res.status(400).json({
+          error: err.message,
+          code: err.code || 'INVALID_QUEUE',
+        });
+      }
+      next(err);
+    }
+  }
 }
 
 module.exports = AdminController;

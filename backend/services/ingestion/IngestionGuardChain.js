@@ -90,25 +90,9 @@ class SsrfGuard extends BaseIngestionGuard {
     this.ssrfValidator = deps.ssrfValidator || SsrfValidator.defaultInstance;
   }
 
-  _extractHost(connectionString) {
-    try {
-      const parsed = new URL(connectionString);
-      return parsed.hostname;
-    } catch {
-      const match = String(connectionString || '').match(/@([^:@]+)(?::\d+)?(?:\/|$)/);
-      return match ? match[1] : '';
-    }
-  }
-
   async handle(context) {
     if (context.sourceType === 'sql_db' && context.connectionString) {
-      const host = this._extractHost(context.connectionString);
-      if (!host) {
-        const err = new Error('No se pudo extraer el host de la cadena de conexión SQL.');
-        err.statusCode = 400;
-        throw err;
-      }
-      await this.ssrfValidator.validateHost(host);
+      await this.ssrfValidator.validateSqlConnectionAsync(context.connectionString);
     } else if (context.externalUrl) {
       await this.ssrfProxy.validateSafeUrl(context.externalUrl, {
         ragId: context.ragId,

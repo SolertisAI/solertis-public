@@ -234,7 +234,7 @@ describe('Continuous Learning — Wilson (conteos honestos)', () => {
 
 describe('Continuous Learning — verificación estática de la migración', () => {
     const readSql = (name) => fs.readFileSync(
-        path.join(__dirname, '..', '..', 'supabase', 'migrations', name), 'utf8'
+        path.join(__dirname, '..', '..', 'supabase', 'migrations_legacy', name), 'utf8'
     );
 
     test('atomic_expansion_reward es idempotente (FOR UPDATE + unique_violation + índice parcial)', () => {

@@ -66,7 +66,7 @@ class McpController {
 
   static async createMcpNode(req, res, next) {
     try {
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       const node = await controlPublicarNodoMCP.publicarNodoMCP(userId, req.body, getClientIp(req));
       return res.status(201).json({ data: node });
     } catch (err) {
@@ -76,7 +76,7 @@ class McpController {
 
   static async updateMcpNode(req, res, next) {
     try {
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       const data = await controlPublicarNodoMCP.actualizarNodoMCP(
         userId,
         req.params.id,
@@ -91,7 +91,7 @@ class McpController {
 
   static async deleteMcpNode(req, res, next) {
     try {
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       const result = await controlPublicarNodoMCP.eliminarNodoMCP(
         userId,
         req.params.id,
@@ -105,7 +105,7 @@ class McpController {
 
   static async invokeMcpNode(req, res, next) {
     try {
-      const userId = req.user?.sub || req.user?.id;
+      const userId = req.user?.id || req.user?.sub;
       const outcome = await controlInvocarHerramientaMCP.invocarDirecto(
         req.params.id,
         userId,

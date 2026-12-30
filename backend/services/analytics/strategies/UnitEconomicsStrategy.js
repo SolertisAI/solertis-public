@@ -295,9 +295,13 @@ class UnitEconomicsStrategy {
 
     let directAiCostsCents = 0;
     try {
-      const { data: aiCosts } = await this.supabase
+      let aiCostsQuery = this.supabase
         .from('operational_costs')
-        .select('amount_cents')
+        .select('amount_cents');
+      if (typeof aiCostsQuery.is === 'function') {
+        aiCostsQuery = aiCostsQuery.is('deleted_at', null);
+      }
+      const { data: aiCosts } = await aiCostsQuery
         .gte('billing_period', startDate.slice(0, 10));
       directAiCostsCents = (aiCosts || []).reduce((s, r) => s + Number(r.amount_cents || 0), 0);
     } catch (_) {

@@ -14,17 +14,17 @@
  */
 
 const McpToolRepository = require('../repositories/McpToolRepository');
+const MaintenanceRepository = require('../repositories/MaintenanceRepository');
 const logger = require('../lib/logger');
 
-const DRY_RUN_DEFAULT = process.env.DRY_RUN === 'true';
-const DEFAULT_RETENTION_DAYS = parseInt(process.env.MCP_LOG_RETENTION_DAYS, 10) || 30;
+const DEFAULT_RETENTION_DAYS = parseInt(process.env.MCP_LOG_RETENTION_DAYS, 10) || 60;
 const DEFAULT_TRUNCATE_DAYS = parseInt(process.env.MCP_LOG_TRUNCATE_DAYS, 10) || 7;
 const DEFAULT_BATCH_SIZE = parseInt(process.env.MCP_LOG_PURGE_BATCH_SIZE, 10) || 500;
 
 async function run(options = {}) {
   const retentionDays = options.retentionDays ?? DEFAULT_RETENTION_DAYS;
   const truncateDays = options.truncateDays ?? DEFAULT_TRUNCATE_DAYS;
-  const dryRun = options.dryRun ?? DRY_RUN_DEFAULT;
+  const dryRun = options.dryRun ?? (process.env.DRY_RUN === 'true');
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
 
   const now = Date.now();
@@ -48,33 +48,13 @@ async function run(options = {}) {
     return { truncated: truncatableCount, deleted: purgableCount, dryRun: true };
   }
 
-  // 1. Truncado de Payloads (input_json = null, output_json = null)
-  let totalTruncated = 0;
-  let hasMoreTruncate = true;
-
-  while (hasMoreTruncate) {
-    const res = await McpToolRepository.truncatePayloadsBefore(truncateCutoff, batchSize);
-    totalTruncated += res.affected;
-    if (res.affected < batchSize) {
-      hasMoreTruncate = false;
-    }
-  }
-
-  // 2. Purga Física de registros antiguos
-  let totalDeleted = 0;
-  let hasMoreDelete = true;
-
-  while (hasMoreDelete) {
-    const res = await McpToolRepository.purgeLogsBefore(purgeCutoff, batchSize);
-    totalDeleted += res.affected;
-    if (res.affected < batchSize) {
-      hasMoreDelete = false;
-    }
-  }
+  const result = await MaintenanceRepository.purgeExpiredOperationalData(batchSize);
+  const totalTruncated = Number(result?.mcp_usage_log_truncated || 0);
+  const totalDeleted = Number(result?.mcp_usage_log_deleted || 0);
 
   logger.info(
     { totalTruncated, totalDeleted, dryRun: false },
-    'Limpieza automatizada de mcp_usage_log completada exitosamente'
+    'Limpieza automatizada de mcp_usage_log completada vía MaintenanceRepository'
   );
 
   return { truncated: totalTruncated, deleted: totalDeleted, dryRun: false };

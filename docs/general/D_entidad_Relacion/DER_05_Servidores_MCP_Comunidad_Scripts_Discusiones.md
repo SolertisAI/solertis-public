@@ -163,6 +163,7 @@ erDiagram
         integer charge_cents
         integer platform_fee_cents
         integer creator_earnings_cents
+        timestamptz expires_at
         timestamptz created_at
     }
     discussions ||--o{ discussion_comments : "discussion_id"
@@ -197,4 +198,13 @@ erDiagram
 - `public.discussion_votes` (4 columnas)
 - `public.mcp_nodes` (24 columnas)
 - `public.mcp_votes` (8 columnas)
-- `public.mcp_usage_log` (13 columnas)
+- `public.mcp_usage_log` (14 columnas — actualizada en Fase 3 con `expires_at TIMESTAMPTZ`)
+
+---
+
+## 3. Notas de Esquema Fase 3 (`public.mcp_usage_log`)
+
+Migración `20261230180000_phase3_mcp_escrow_and_outbox_poison_pill.sql` (2026-12-30):
+- **Nueva columna**: `expires_at TIMESTAMPTZ` (fijada a `NOW() + INTERVAL '2 minutes'` cuando `p_amount > 0` y limpiada a `NULL` al completar o reembolsar).
+- **Constraint actualizado `mcp_usage_log_status_check`**: añade `'pending'` → valores válidos `('pending', 'success', 'error', 'timeout', 'rejected', 'refunded')`.
+- **Índice parcial**: `idx_mcp_usage_log_pending_expires ON public.mcp_usage_log (expires_at) WHERE status = 'pending'` para reconciliación eficiente de holds expirados en `EscrowReconciliationService` vía `McpNodeRepository`.

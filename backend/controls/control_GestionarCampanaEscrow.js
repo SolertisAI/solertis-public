@@ -41,6 +41,7 @@ const catalogReadCacheProxy = require('../proxies/CatalogReadCacheProxy');
 
 // Límite de reintentos de la Rama 2 antes de dejar envejecer la campaña hacia Rama 3.
 const MAX_REEVAL_RETRIES = 2;
+const MAX_PRIZE_POOL = 10_000_000;
 
 class ControlGestionarCampanaEscrow {
     /**
@@ -104,8 +105,21 @@ class ControlGestionarCampanaEscrow {
      * @returns {Promise<object>}
      */
     async ejecutarCrearCampana(ragId, startDate, endDate, prizePool, requestorId) {
-        if (!ragId || !startDate || !endDate || prizePool === undefined || Number.isNaN(prizePool) || prizePool < 0) {
-            const err = new Error('Parámetros de campaña inválidos o incompletos.');
+        const parsedStart = Date.parse(startDate);
+        const parsedEnd = Date.parse(endDate);
+        if (
+            !ragId ||
+            !startDate ||
+            !endDate ||
+            !Number.isFinite(parsedStart) ||
+            !Number.isFinite(parsedEnd) ||
+            parsedStart >= parsedEnd ||
+            typeof prizePool !== 'number' ||
+            !Number.isFinite(prizePool) ||
+            prizePool <= 0 ||
+            prizePool > MAX_PRIZE_POOL
+        ) {
+            const err = new Error('Parámetros de campaña inválidos o incompletos (prizePool debe ser finito entre 1 y 10,000,000 y startDate < endDate).');
             err.statusCode = 400;
             throw err;
         }

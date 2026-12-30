@@ -18,5 +18,8 @@ const authPt = {
   "auth.registerButton": "CRIAR CONTA",
   "auth.termsDpaLink": "Termos e Condições · DPA",
   "auth.securityFooter": "Criptografia de dados AES-256 ativa · Conexão direta ao Supabase Auth",
+  "auth.passwordHint": "Mínimo de 8 caracteres, incluindo letras e números (verificada contra vazamentos).",
+  "auth.passwordPolicyError": "A senha deve ter pelo menos 8 caracteres e incluir letras e números.",
+  "auth.passwordLeakedError": "Esta senha apareceu em vazamentos públicos conhecidos. Escolha uma senha única e mais segura.",
 };
 export default authPt;

@@ -112,16 +112,16 @@ La documentación se estructura en la **Raíz** y **4 bloques temáticos** espec
 
 ### `Recursos_hardware/`
 
-| Documento | Descripción |
-| :--- | :--- |
-| `[00_Matriz_Resumen_Hardware](Recursos_hardware/00_Matriz_Resumen_Hardware.md)` | Matriz comparativa consolidada de límites, costos y capacidades por servicio. |
-| `[01_Cliente_Navegador_Edge](Recursos_hardware/01_Cliente_Navegador_Edge.md)` | Requisitos y perfil de cómputo del navegador cliente (Web Workers / ONNX). |
-| `[02_Vercel_Edge_CDN](Recursos_hardware/02_Vercel_Edge_CDN.md)` | Recursos y límites del frontend en Vercel Edge / CDN. |
-| `[03_Render_Backend_API_Workers](Recursos_hardware/03_Render_Backend_API_Workers.md)` | Capacidad de CPU/RAM de la API Express y workers en Render. |
-| `[04_Render_Neo4j_Community_Docker](Recursos_hardware/04_Render_Neo4j_Community_Docker.md)` | Dimensionamiento de Neo4j Community en Docker sobre Render. |
-| `[05_Upstash_Redis](Recursos_hardware/05_Upstash_Redis.md)` | Límites de memoria, comandos y colas en Upstash Redis. |
-| `[06_Supabase_Cloud](Recursos_hardware/06_Supabase_Cloud.md)` | Cuotas de PostgreSQL, Auth, Vault KMS y RLS en Supabase Cloud. |
-| `[07_Neo4j_AuraDB_Personal_y_BYODB](Recursos_hardware/07_Neo4j_AuraDB_Personal_y_BYODB.md)` | Límites y conectividad para Neo4j AuraDB Personal y instancias BYODB. |
-| `[08_Pinecone_Cloud_BYODB](Recursos_hardware/08_Pinecone_Cloud_BYODB.md)` | Índices vectoriales y cuotas para Pinecone Cloud en modo BYODB. |
-| `[09_Servicios_Externos_APIs](Recursos_hardware/09_Servicios_Externos_APIs.md)` | Cuotas y latencias de APIs externas (LLMs, PayPal, MCP externos). |
-| `[Ordenes_Complejidad_Big_O](Recursos_hardware/Ordenes_Complejidad_Big_O.md)` | Análisis de complejidad temporal y espacial de algoritmos clave. |
+| Documento                              | Descripción                                                                   |
+| :------------------------------------- | :---------------------------------------------------------------------------- |
+| `[00_Matriz_Resumen_Hardware](Recursos_hardware/00_Matriz_Resumen_Hardware.md)`       | Matriz comparativa consolidada de límites, costos y capacidades por servicio. |
+| `[01_Cliente_Navegador_Edge](Recursos_hardware/01_Cliente_Navegador_Edge.md)`        | Requisitos y perfil de cómputo del navegador cliente (Web Workers / ONNX).    |
+| `[02_Vercel_Edge_CDN](Recursos_hardware/02_Vercel_Edge_CDN.md)`               | Recursos y límites del frontend en Vercel Edge / CDN.                         |
+| `[03_Render_Backend_API_Workers](Recursos_hardware/03_Render_Backend_API_Workers.md)`    | Capacidad de CPU/RAM de la API Express y workers en Render.                   |
+| `[04_Render_Neo4j_Community_Docker](Recursos_hardware/04_Render_Neo4j_Community_Docker.md)` | Dimensionamiento de Neo4j Community en Docker sobre Render.                   |
+| `[05_Upstash_Redis](Recursos_hardware/05_Upstash_Redis.md)`                 | Límites de memoria, comandos y colas en Upstash Redis.                        |
+| `[06_Supabase_Cloud](Recursos_hardware/06_Supabase_Cloud.md)`                | Cuotas de PostgreSQL, Auth, Vault KMS y RLS en Supabase Cloud.                |
+| `[07_Neo4j_AuraDB_Personal_y_BYODB](Recursos_hardware/07_Neo4j_AuraDB_Personal_y_BYODB.md)` | Límites y conectividad para Neo4j AuraDB Personal y instancias BYODB.         |
+| `[08_Pinecone_Cloud_BYODB](Recursos_hardware/08_Pinecone_Cloud_BYODB.md)`          | Índices vectoriales y cuotas para Pinecone Cloud en modo BYODB.               |
+| `[09_Servicios_Externos_APIs](Recursos_hardware/09_Servicios_Externos_APIs.md)`       | Cuotas y latencias de APIs externas (LLMs, PayPal, MCP externos).             |
+| `[Ordenes_Complejidad_Big_O](Recursos_hardware/Ordenes_Complejidad_Big_O.md)`        | Análisis de complejidad temporal y espacial de algoritmos clave.              |

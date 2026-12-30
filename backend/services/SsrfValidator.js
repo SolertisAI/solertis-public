@@ -13,6 +13,113 @@
 
 const dns = require('dns').promises;
 const net = require('net');
+const ipaddr = require('ipaddr.js');
+
+const NAT64_PREFIX = ipaddr.parseCIDR('64:ff9b::/96');
+const DANGEROUS_LIBPQ_PARAMS = new Set(['host', 'hostaddr', 'options']);
+const DISALLOWED_SQL_SCHEMES = new Set([
+  'file:',
+  'http:',
+  'https:',
+  'ftp:',
+  'gopher:',
+  'javascript:',
+  'data:',
+  'ldap:',
+  'ldaps:',
+]);
+
+function cleanIpLiteral(ip) {
+  return String(ip || '')
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .replace(/%.*$/, '');
+}
+
+function extractNat64EmbeddedIpv4(addr) {
+  if (!addr || addr.kind() !== 'ipv6') return null;
+  if (!addr.match(NAT64_PREFIX)) return null;
+  const parts = addr.parts;
+  return ipaddr.fromByteArray([
+    (parts[6] >> 8) & 0xff,
+    parts[6] & 0xff,
+    (parts[7] >> 8) & 0xff,
+    parts[7] & 0xff,
+  ]);
+}
+
+function parseNormalizedIp(ip) {
+  if (!ip || typeof ip !== 'string') return null;
+  const clean = cleanIpLiteral(ip);
+  if (!clean) return null;
+  let addr = ipaddr.parse(clean);
+  if (addr.kind() === 'ipv6' && addr.isIPv4MappedAddress()) {
+    addr = addr.toIPv4Address();
+  }
+  return addr;
+}
+
+function looksLikeIpOrShorthand(raw) {
+  if (!raw || typeof raw !== 'string') return false;
+  const clean = cleanIpLiteral(raw);
+  if (!clean) return false;
+  if (clean.includes(':')) return true;
+  return /^(?:\d+|0x[0-9a-f]+|\d+(?:\.\d+){1,3}|(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){1,3})$/i.test(clean);
+}
+
+function parseLibpqKeyValueDsn(dsn) {
+  const pairs = [];
+  let i = 0;
+  const len = dsn.length;
+
+  while (i < len) {
+    while (i < len && /\s/.test(dsn[i])) i++;
+    if (i >= len) break;
+
+    const eqIdx = dsn.indexOf('=', i);
+    if (eqIdx === -1) {
+      throw new SsrfValidationError('Formato DSN SQL inválido o ambiguo');
+    }
+
+    const key = dsn.slice(i, eqIdx).trim();
+    if (!key || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
+      throw new SsrfValidationError(`Clave DSN SQL inválida o ambigua: "${key}"`);
+    }
+
+    i = eqIdx + 1;
+    while (i < len && /\s/.test(dsn[i])) i++;
+
+    let value = '';
+    if (i < len && (dsn[i] === "'" || dsn[i] === '"')) {
+      const quote = dsn[i++];
+      let closed = false;
+      while (i < len) {
+        if (dsn[i] === '\\' && i + 1 < len) {
+          value += dsn[i + 1];
+          i += 2;
+          continue;
+        }
+        if (dsn[i] === quote) {
+          i++;
+          closed = true;
+          break;
+        }
+        value += dsn[i++];
+      }
+      if (!closed) {
+        throw new SsrfValidationError('Formato DSN SQL inválido: comillas sin cerrar');
+      }
+    } else {
+      const start = i;
+      while (i < len && !/\s/.test(dsn[i])) i++;
+      value = dsn.slice(start, i);
+    }
+
+    pairs.push({ key: key.toLowerCase(), value });
+  }
+
+  return pairs;
+}
 
 class SsrfValidationError extends Error {
   constructor(message, statusCode = 400) {
@@ -35,12 +142,27 @@ class SsrfValidator {
   constructor(options = {}) {
     const isProduction = process.env.NODE_ENV === 'production';
     this.allowPrivateIp = isProduction ? false : (options.allowPrivateIp ?? (process.env.ALLOW_PRIVATE_IP === 'true' || process.env.ALLOW_LOCAL_DB === 'true'));
-    this.allowVpcInternal = options.allowVpcInternal ?? (process.env.ALLOW_VPC_INTERNAL_DB === 'true');
+    this._allowVpcInternalOverride = typeof options.allowVpcInternal === 'boolean'
+      ? options.allowVpcInternal
+      : null;
     this.allowedSchemes = options.allowedSchemes || ['http:', 'https:'];
     this.dnsLookup = options.dnsLookup || (async (host) => {
-      const results = await dns.lookup(host, { all: true });
+      const results = await dns.lookup(host, { all: true, verbatim: true });
       return results.map(r => r.address);
     });
+  }
+
+  /**
+   * Evalúa allowVpcInternal respetando un override booleano explícito en constructor,
+   * o dinámicamente desde env vars (jamás permitido en NODE_ENV === 'production').
+   * @returns {boolean}
+   */
+  get allowVpcInternal() {
+    if (process.env.NODE_ENV === 'production') return false;
+    if (typeof this._allowVpcInternalOverride === 'boolean') {
+      return this._allowVpcInternalOverride;
+    }
+    return process.env.ALLOW_VPC_INTERNAL_DB === 'true';
   }
 
   /**
@@ -70,6 +192,123 @@ class SsrfValidator {
   }
 
   /**
+   * Parsea y valida síncronamente una cadena de conexión SQL (URL o DSN key-value).
+   * Rechaza formatos ambiguos, sockets Unix, multi-host con coma y parámetros libpq peligrosos.
+   * @param {string} connectionString
+   * @returns {{ hosts: string[], isDsn: boolean, parsedUrl: URL|null }}
+   */
+  parseAndValidateSqlConnectionString(connectionString) {
+    if (!connectionString || typeof connectionString !== 'string' || !connectionString.trim()) {
+      throw new SsrfValidationError('Connection string SQL no especificado o inválido');
+    }
+
+    const trimmed = connectionString.trim();
+    const isUrlFormat = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+
+    if (isUrlFormat) {
+      let parsed;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw new SsrfValidationError('Connection string SQL malformado o ambiguo');
+      }
+
+      if (DISALLOWED_SQL_SCHEMES.has(parsed.protocol.toLowerCase())) {
+        throw new SsrfValidationError(`Protocolo SQL no permitido: ${parsed.protocol}`);
+      }
+
+      // Verificar parámetros libpq peligrosos en query string (case-insensitive)
+      for (const key of parsed.searchParams.keys()) {
+        if (DANGEROUS_LIBPQ_PARAMS.has(key.toLowerCase())) {
+          throw new SsrfValidationError(
+            `Parámetro libpq peligroso no permitido en connection string SQL: ${key}`
+          );
+        }
+      }
+
+      // Verificar autoridad cruda para detectar comas multi-host o sockets Unix percent-encoded
+      const afterScheme = trimmed.slice(trimmed.indexOf('://') + 3);
+      const authorityEnd = afterScheme.search(/[/?#]/);
+      const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+      const atIdx = authority.lastIndexOf('@');
+      const rawHostPort = atIdx === -1 ? authority : authority.slice(atIdx + 1);
+
+      let decodedRawHost = rawHostPort;
+      try {
+        decodedRawHost = decodeURIComponent(rawHostPort);
+      } catch {
+        throw new SsrfValidationError('Codificación inválida en el host de la cadena de conexión SQL');
+      }
+
+      if (decodedRawHost.includes('/') || decodedRawHost.includes('\\')) {
+        throw new SsrfValidationError('Sockets Unix no permitidos en connection string SQL');
+      }
+      if (decodedRawHost.includes(',') || parsed.hostname.includes(',')) {
+        throw new SsrfValidationError('Multi-host con coma no permitido en connection string SQL');
+      }
+
+      let hostname = parsed.hostname;
+      try {
+        hostname = decodeURIComponent(hostname);
+      } catch {
+        throw new SsrfValidationError('Hostname SQL con codificación inválida');
+      }
+
+      hostname = cleanIpLiteral(hostname);
+      if (!hostname) {
+        throw new SsrfValidationError('Hostname SQL vacío o socket Unix implícito no permitido');
+      }
+      if (hostname.includes('/') || hostname.includes('\\') || hostname.includes(',')) {
+        throw new SsrfValidationError('Hostname SQL inválido: contiene socket Unix o multi-host');
+      }
+
+      return { hosts: [hostname], isDsn: false, parsedUrl: parsed };
+    }
+
+    // Formato DSN key-value (ej. host=foo port=5432 dbname=bar o hostaddr=...)
+    const pairs = parseLibpqKeyValueDsn(trimmed);
+    const hosts = [];
+
+    for (const { key, value } of pairs) {
+      if (key === 'options') {
+        throw new SsrfValidationError('Parámetro libpq peligroso no permitido en DSN SQL: options');
+      }
+      if (key === 'host' || key === 'hostaddr') {
+        const cleanVal = cleanIpLiteral(value);
+        if (!cleanVal) {
+          throw new SsrfValidationError(`Valor vacío en parámetro DSN SQL: ${key}`);
+        }
+        if (cleanVal.includes('/') || cleanVal.includes('\\')) {
+          throw new SsrfValidationError(`Sockets Unix no permitidos en parámetro DSN SQL: ${key}`);
+        }
+        if (cleanVal.includes(',')) {
+          throw new SsrfValidationError(`Multi-host con coma no permitido en parámetro DSN SQL: ${key}`);
+        }
+        hosts.push(cleanVal);
+      }
+    }
+
+    if (hosts.length === 0) {
+      throw new SsrfValidationError('No se pudo extraer un host válido de la cadena de conexión SQL');
+    }
+
+    return { hosts, isDsn: true, parsedUrl: null };
+  }
+
+  /**
+   * Valida síncronamente una cadena de conexión SQL y asíncronamente cada host resuelto vía DNS.
+   * @param {string} connectionString
+   * @returns {Promise<{ hosts: string[], isDsn: boolean, parsedUrl: URL|null }>}
+   */
+  async validateSqlConnectionAsync(connectionString) {
+    const parsed = this.parseAndValidateSqlConnectionString(connectionString);
+    for (const host of parsed.hosts) {
+      await this.validateHost(host);
+    }
+    return parsed;
+  }
+
+  /**
    * Valida un hostname o dirección IP contra IPs privadas y reservadas.
    * @param {string} hostname
    * @throws {SsrfValidationError}
@@ -80,8 +319,8 @@ class SsrfValidator {
     }
 
     const rawHost = hostname.trim().toLowerCase();
-    // Remover corchetes de IPv6 (ej. [::1] -> ::1, [fe80::1] -> fe80::1)
-    const host = rawHost.replace(/^\[|\]$/g, '');
+    // Remover corchetes de IPv6 y scope ID (ej. [::1] -> ::1, [fe80::1%eth0] -> fe80::1)
+    const host = cleanIpLiteral(rawHost);
 
     // Bloqueo explícito de endpoints conocidos de metadatos de proveedores Cloud (IMDS)
     if (host === 'metadata.google.internal' || host.includes('169-254-169-254') || host.includes('169.254.169.254')) {
@@ -89,7 +328,7 @@ class SsrfValidator {
     }
 
     let addresses;
-    if (net.isIP(host)) {
+    if (net.isIP(host) || looksLikeIpOrShorthand(host)) {
       addresses = [host];
     } else {
       try {
@@ -114,14 +353,14 @@ class SsrfValidator {
       }
 
       if (this.isRfc1918(ip)) {
-        // RFC1918: permitida solo si ALLOW_VPC_INTERNAL_DB está habilitado
+        // RFC1918: permitida solo si ALLOW_VPC_INTERNAL_DB está habilitado (no en producción)
         if (this.allowVpcInternal) {
           continue;
         }
         throw new SsrfValidationError(`SSRF bloqueado: IP RFC1918 detectada para host ${hostname} (${ip}). Habilite ALLOW_VPC_INTERNAL_DB si es una BD en VPC interna.`);
       }
 
-      // Otras privadas (CGNAT, link-local, ULA, reservadas): permitidas solo con allowPrivateIp explícito
+      // Otras no-unicast (CGNAT, link-local, ULA, NAT64, reservadas): permitidas solo con allowPrivateIp explícito (no en producción)
       if (this.allowPrivateIp) {
         continue;
       }
@@ -130,14 +369,29 @@ class SsrfValidator {
   }
 
   /**
-   * Clasifica una IP como loopback o endpoint IMDS de nube.
+   * Clasifica una IP como loopback, unspecified o endpoint IMDS/link-local de nube
+   * (incluyendo IPv4-mapped IPv6 y NAT64 64:ff9b::/96).
    * @param {string} ip
    * @returns {boolean}
    */
   isLoopbackOrImds(ip) {
     if (!ip || typeof ip !== 'string') return false;
-    const checkIp = ip.trim().replace(/^\[|\]$/g, '').replace(/^::ffff:/, '').toLowerCase();
-    return /^127\./.test(checkIp) || checkIp === '::1' || /^169\.254\./.test(checkIp) || checkIp === '169.254.169.254';
+    let addr;
+    try {
+      addr = parseNormalizedIp(ip);
+    } catch {
+      return false;
+    }
+    if (!addr) return false;
+
+    const nat64Embedded = extractNat64EmbeddedIpv4(addr);
+    if (nat64Embedded) {
+      const embRange = nat64Embedded.range();
+      return embRange === 'loopback' || embRange === 'linkLocal' || embRange === 'unspecified';
+    }
+
+    const range = addr.range();
+    return range === 'loopback' || range === 'linkLocal' || range === 'unspecified';
   }
 
   /**
@@ -147,40 +401,44 @@ class SsrfValidator {
    */
   isRfc1918(ip) {
     if (!ip || typeof ip !== 'string') return false;
-    const checkIp = ip.trim().replace(/^\[|\]$/g, '').replace(/^::ffff:/, '').toLowerCase();
-    return /^10\./.test(checkIp) || /^172\.(1[6-9]|2\d|3[01])\./.test(checkIp) || /^192\.168\./.test(checkIp);
+    let addr;
+    try {
+      addr = parseNormalizedIp(ip);
+    } catch {
+      return false;
+    }
+    if (!addr) return false;
+    return addr.kind() === 'ipv4' && addr.range() === 'private';
   }
 
   /**
-   * Comprueba si una IP dada pertenece a un rango privado, de loopback o reservado.
+   * Comprueba si una IP dada NO es estrictamente unicast (privada, loopback,
+   * link-local, ULA, CGNAT, NAT64 no-unicast, reservada, etc.).
    * @param {string} ip
    * @returns {boolean}
    */
   isPrivateIp(ip) {
     if (!ip || typeof ip !== 'string') return true;
+    const clean = cleanIpLiteral(ip);
+    if (!clean) return true;
 
-    // Normalizar IPv6 con corchetes e IPv4 mapeada a IPv6 (ej. [::1] -> ::1, ::ffff:127.0.0.1 -> 127.0.0.1)
-    let checkIp = ip.trim().replace(/^\[|\]$/g, '');
-    if (checkIp.startsWith('::ffff:')) {
-      checkIp = checkIp.replace(/^::ffff:/, '');
+    let addr;
+    try {
+      addr = parseNormalizedIp(clean);
+    } catch {
+      // Si parece una IP malformada/ofuscada (ej. 0x7f000001, 0177.0.0.1, 2130706433), bloquear
+      return looksLikeIpOrShorthand(clean);
+    }
+    if (!addr) return true;
+
+    // Bloquear explícitamente prefijo NAT64 64:ff9b::/96 si los últimos 32 bits no son unicast
+    const nat64Embedded = extractNat64EmbeddedIpv4(addr);
+    if (nat64Embedded && nat64Embedded.range() !== 'unicast') {
+      return true;
     }
 
-    const privatePatterns = [
-      /^10\./,                                    // 10.0.0.0/8 (RFC 1918)
-      /^172\.(1[6-9]|2\d|3[01])\./,              // 172.16.0.0/12 (RFC 1918)
-      /^192\.168\./,                              // 192.168.0.0/16 (RFC 1918)
-      /^127\./,                                   // 127.0.0.0/8 (Loopback)
-      /^169\.254\./,                              // 169.254.0.0/16 (Link-local / IMDS)
-      /^0\./,                                     // 0.0.0.0/8
-      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // 100.64.0.0/10 (CGNAT)
-      /^::1$/,                                    // IPv6 loopback
-      /^fe80:/i,                                  // IPv6 link-local
-      /^fc00:/i,                                  // IPv6 ULA
-      /^fd00:/i,                                  // IPv6 ULA
-      /^::$/,                                     // IPv6 unspecified
-    ];
-
-    return privatePatterns.some(re => re.test(checkIp));
+    // Exigir estrictamente rango 'unicast'
+    return addr.range() !== 'unicast';
   }
 }
 

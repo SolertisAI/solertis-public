@@ -8,6 +8,210 @@
 
 'use strict';
 
+const SsrfValidator = require('./SsrfValidator');
+
+function getCommunityNeo4jHostname() {
+    const raw = process.env.COMMUNITY_NEO4J_URI;
+    if (!raw || typeof raw !== 'string') return null;
+    try {
+        return new URL(raw.trim()).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    } catch {
+        return null;
+    }
+}
+
+function isCommunityNeo4jHost(cleanHost) {
+    if (!cleanHost) return false;
+    const communityHost = getCommunityNeo4jHostname();
+    if (communityHost && cleanHost === communityHost) return true;
+    return (
+        cleanHost === 'solertis-neo4j-community' ||
+        cleanHost.endsWith('.solertis-neo4j-community') ||
+        cleanHost.startsWith('solertis-neo4j-community.')
+    );
+}
+
+/**
+ * Valida síncronamente una URI BYODB de Neo4j contra esquemas inseguros,
+ * credenciales embebidas, host comunitario interno e IPs privadas literales.
+ *
+ * @param {string} uri
+ * @param {object} [opts]
+ * @param {string} [opts.env]
+ * @param {boolean} [opts.enforcePrivateIpCheck]
+ * @param {boolean} [opts.enforceDns]
+ * @returns {{ hostname: string, protocol: string, url: URL }}
+ */
+const validateByodbNeo4jUriSync = (uri, opts = {}) => {
+    if (!uri || typeof uri !== 'string' || !uri.trim()) {
+        const err = new Error('La URI de conexión BYODB de Neo4j es obligatoria.');
+        err.statusCode = 400;
+        err.code = 'INVALID_BYODB_URI';
+        throw err;
+    }
+
+    let parsed;
+    try {
+        parsed = new URL(uri.trim());
+    } catch {
+        const err = new Error(`URI BYODB de Neo4j malformada: ${uri}`);
+        err.statusCode = 400;
+        err.code = 'INVALID_BYODB_URI';
+        throw err;
+    }
+
+    const env = opts.env ?? process.env.NODE_ENV;
+    const allowInsecureBolt = process.env.ALLOW_INSECURE_BYODB_BOLT === 'true';
+    const protocol = parsed.protocol.toLowerCase();
+
+    const allowedProtocols = (env === 'production' && !allowInsecureBolt)
+        ? ['neo4j+s:', 'bolt+s:']
+        : ['neo4j+s:', 'bolt+s:', 'neo4j:', 'bolt:'];
+
+    if (!allowedProtocols.includes(protocol)) {
+        const err = new Error(
+            `Esquema Neo4j BYODB no permitido (${protocol}). Permitidos: ${allowedProtocols.join(', ')}.`
+        );
+        err.statusCode = 400;
+        err.code = 'INVALID_BYODB_URI';
+        throw err;
+    }
+
+    if (parsed.username || parsed.password) {
+        const err = new Error('La URI BYODB de Neo4j no debe incluir credenciales embebidas.');
+        err.statusCode = 400;
+        err.code = 'INVALID_BYODB_URI';
+        throw err;
+    }
+
+    const cleanHost = String(parsed.hostname || '')
+        .trim()
+        .replace(/^\[|\]$/g, '')
+        .replace(/%.*$/, '')
+        .toLowerCase();
+
+    if (!cleanHost) {
+        const err = new Error('La URI BYODB de Neo4j debe incluir un hostname válido.');
+        err.statusCode = 400;
+        err.code = 'INVALID_BYODB_URI';
+        throw err;
+    }
+
+    if (isCommunityNeo4jHost(cleanHost)) {
+        throw new SsrfValidator.SsrfValidationError(
+            `SSRF bloqueado: no se permite apuntar BYODB a la instancia comunitaria (${cleanHost}).`
+        );
+    }
+
+    const enforcePrivateIp = env !== 'test' || opts.enforcePrivateIpCheck === true || opts.enforceDns === true;
+    const isLocalhostLiteral = cleanHost === 'localhost' || cleanHost.endsWith('.localhost');
+
+    if (enforcePrivateIp) {
+        if (isLocalhostLiteral || SsrfValidator.defaultInstance.isPrivateIp(cleanHost)) {
+            throw new SsrfValidator.SsrfValidationError(
+                `SSRF bloqueado: IP o host privado/reservado no permitido en URI BYODB de Neo4j (${cleanHost}).`
+            );
+        }
+    }
+
+    return { hostname: cleanHost, protocol, url: parsed };
+};
+
+/**
+ * Valida síncronamente un host de índice Pinecone BYODB.
+ *
+ * @param {string} host
+ * @param {object} [opts]
+ * @param {string} [opts.env]
+ * @param {boolean} [opts.enforcePrivateIpCheck]
+ * @param {boolean} [opts.enforceDns]
+ * @returns {{ hostname: string, url: URL }}
+ */
+const validatePineconeHostSync = (host, opts = {}) => {
+    if (!host || typeof host !== 'string' || !host.trim()) {
+        const err = new Error('El Pinecone Index Host es obligatorio.');
+        err.statusCode = 400;
+        err.code = 'INVALID_PINECONE_HOST';
+        throw err;
+    }
+
+    const trimmed = host.trim();
+    if (/^http:\/\//i.test(trimmed)) {
+        const err = new Error('El Pinecone Index Host debe usar HTTPS (no se permite http://).');
+        err.statusCode = 400;
+        err.code = 'INVALID_PINECONE_HOST';
+        throw err;
+    }
+
+    const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)
+        ? trimmed
+        : `https://${trimmed}`;
+
+    let parsed;
+    try {
+        parsed = new URL(normalized);
+    } catch {
+        const err = new Error(`Pinecone Index Host malformado: ${host}`);
+        err.statusCode = 400;
+        err.code = 'INVALID_PINECONE_HOST';
+        throw err;
+    }
+
+    if (parsed.protocol.toLowerCase() !== 'https:') {
+        const err = new Error(`Protocolo no permitido para Pinecone Index Host: ${parsed.protocol}. Solo HTTPS.`);
+        err.statusCode = 400;
+        err.code = 'INVALID_PINECONE_HOST';
+        throw err;
+    }
+
+    if (parsed.username || parsed.password) {
+        const err = new Error('El Pinecone Index Host no debe incluir credenciales embebidas.');
+        err.statusCode = 400;
+        err.code = 'INVALID_PINECONE_HOST';
+        throw err;
+    }
+
+    if ((parsed.pathname && parsed.pathname !== '/') || parsed.search || parsed.hash) {
+        const err = new Error('El Pinecone Index Host no debe contener paths arbitrarios ni query strings.');
+        err.statusCode = 400;
+        err.code = 'INVALID_PINECONE_HOST';
+        throw err;
+    }
+
+    const cleanHost = String(parsed.hostname || '')
+        .trim()
+        .replace(/^\[|\]$/g, '')
+        .replace(/%.*$/, '')
+        .toLowerCase();
+
+    if (!cleanHost) {
+        const err = new Error('El Pinecone Index Host debe incluir un hostname válido.');
+        err.statusCode = 400;
+        err.code = 'INVALID_PINECONE_HOST';
+        throw err;
+    }
+
+    if (isCommunityNeo4jHost(cleanHost)) {
+        throw new SsrfValidator.SsrfValidationError(
+            `SSRF bloqueado: host comunitario no permitido como Pinecone Index Host (${cleanHost}).`
+        );
+    }
+
+    const env = opts.env ?? process.env.NODE_ENV;
+    const enforcePrivateIp = env !== 'test' || opts.enforcePrivateIpCheck === true || opts.enforceDns === true;
+    const isLocalhostLiteral = cleanHost === 'localhost' || cleanHost.endsWith('.localhost');
+
+    if (enforcePrivateIp) {
+        if (isLocalhostLiteral || SsrfValidator.defaultInstance.isPrivateIp(cleanHost)) {
+            throw new SsrfValidator.SsrfValidationError(
+                `SSRF bloqueado: IP o host privado/reservado no permitido en Pinecone Index Host (${cleanHost}).`
+            );
+        }
+    }
+
+    return { hostname: cleanHost, url: parsed };
+};
+
 /**
  * Valida los datos del formulario de creación de un nodo RAG.
  *
@@ -115,10 +319,22 @@ const validateCreateRagForm = (form) => {
         }
         if (!form.pineconeIndexHost || typeof form.pineconeIndexHost !== 'string' || !form.pineconeIndexHost.trim()) {
             errors.push('El Pinecone Index Host es obligatorio.');
+        } else {
+            try {
+                validatePineconeHostSync(form.pineconeIndexHost);
+            } catch (err) {
+                errors.push(err.message);
+            }
         }
     } else if (!isManagedNeo4jTier) {
         if (!form.neo4jUrl || typeof form.neo4jUrl !== 'string' || !form.neo4jUrl.trim()) {
             errors.push('La URL de conexión de la base de datos Neo4j es obligatoria.');
+        } else {
+            try {
+                validateByodbNeo4jUriSync(form.neo4jUrl);
+            } catch (err) {
+                errors.push(err.message);
+            }
         }
         if (!form.neo4jDatabase || typeof form.neo4jDatabase !== 'string' || !form.neo4jDatabase.trim()) {
             errors.push('El nombre de la base de datos de Neo4j es obligatorio.');
@@ -145,4 +361,6 @@ const validateCreateRagForm = (form) => {
 
 module.exports = {
     validateCreateRagForm,
+    validateByodbNeo4jUriSync,
+    validatePineconeHostSync,
 };

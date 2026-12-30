@@ -35,7 +35,7 @@ const updateQuestions = async (req, res, next) => {
     try {
         const { id } = req.params;
         const { questions } = req.body;
-        const userId = req.user?.sub || req.user?.id;
+        const userId = req.user?.id || req.user?.sub;
 
         await control_ContribuirRLHFExperiencias.actualizarPreguntas(id, userId, questions);
 
@@ -55,7 +55,7 @@ const addContribution = async (req, res, next) => {
     try {
         const { id } = req.params;
         const taskData = req.body;
-        const user_id = req.user?.sub || req.user?.id;
+        const user_id = req.user?.id || req.user?.sub;
 
         const result = await control_ContribuirRLHFExperiencias.ejecutarContribucion(id, taskData, user_id);
 
@@ -75,7 +75,7 @@ const addContribution = async (req, res, next) => {
 const getContributions = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const requestingUserId = req.user?.sub || req.user?.id;
+        const requestingUserId = req.user?.id || req.user?.sub;
         const result = await control_ContribuirRLHFExperiencias.obtenerContribuciones(id, requestingUserId);
 
         return res.status(200).json({

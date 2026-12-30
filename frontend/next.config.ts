@@ -21,6 +21,8 @@ import type { NextConfig } from "next";
  *   img-src para los avatares subidos a Supabase Storage).
  * - Avatares: api.dicebear.com (img-src) — fallback DiceBear cuando no hay
  *   foto subida.
+ * - HaveIBeenPwned: api.pwnedpasswords.com (connect-src) — verificación
+ *   k-anonymity SHA-1 de contraseñas filtradas en registro (mitigación DT29).
  * - Backend: same-origin vía rewrites ('self'); si NEXT_PUBLIC_API_BASE_URL
  *   apunta a Render directo, su origen se agrega a connect-src.
  */
@@ -56,6 +58,7 @@ const connectSrc = [
   "https://*.hf.co",
   "https://*.huggingface.co",
   "https://cdn.jsdelivr.net",
+  "https://api.pwnedpasswords.com",
   ...(isDev ? ["ws://localhost:*"] : []),
 ];
 

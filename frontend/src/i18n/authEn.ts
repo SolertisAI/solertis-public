@@ -18,5 +18,8 @@ const authEn = {
   "auth.registerButton": "CREATE ACCOUNT",
   "auth.termsDpaLink": "Terms and Conditions · DPA",
   "auth.securityFooter": "AES-256 data encryption active · Direct connection to Supabase Auth",
+  "auth.passwordHint": "Minimum 8 characters, including letters and numbers (checked against known breaches).",
+  "auth.passwordPolicyError": "Password must be at least 8 characters long and include both letters and numbers.",
+  "auth.passwordLeakedError": "This password has appeared in known data breaches. Please choose a unique, stronger password.",
 };
 export default authEn;

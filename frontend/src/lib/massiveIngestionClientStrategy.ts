@@ -35,18 +35,66 @@ export interface IClientFormatExtractorStrategy {
   ): Promise<{ text: string; pdf?: PdfExtractionResult; formatNote?: string }>;
 }
 
-async function decompressBytes(
-  data: Uint8Array,
+export const MAX_ZIP_ENTRIES = 200;
+export const MAX_TOTAL_UNCOMPRESSED_BYTES = 15 * 1024 * 1024;
+
+export async function decompressBytes(
+  compressedBytes: Uint8Array,
   format: "gzip" | "deflate-raw",
+  maxBytes = MAX_TOTAL_UNCOMPRESSED_BYTES,
 ): Promise<Uint8Array> {
   if (typeof DecompressionStream === "undefined") {
     throw new Error("Tu navegador no soporta DecompressionStream para descomprimir archivos en cliente.");
   }
+  if (maxBytes < 0) {
+    throw new Error(`Descompresión abortada: excede el límite seguro de ${Math.max(0, maxBytes)} bytes.`);
+  }
+
   const ds = new DecompressionStream(format);
-  const blob = new Blob([data as unknown as BlobPart]);
-  const decompressedStream = blob.stream().pipeThrough(ds);
-  const ab = await new Response(decompressedStream).arrayBuffer();
-  return new Uint8Array(ab);
+  const sourceStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(compressedBytes);
+      controller.close();
+    },
+  });
+  const reader = sourceStream
+    .pipeThrough(ds as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)
+    .getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        try {
+          await reader.cancel("Uncompressed byte limit exceeded");
+        } catch {
+          // Ignorar errores secundarios al cancelar un stream ya excedido
+        }
+        throw new Error(`Descompresión abortada: excede el límite seguro de ${maxBytes} bytes.`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // El reader ya pudo haber sido liberado o cancelado
+    }
+  }
+
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 }
 
 function stripSimpleXml(xml: string): string {
@@ -61,9 +109,10 @@ function stripSimpleXml(xml: string): string {
     .trim();
 }
 
-async function extractZipEntriesInBrowser(
+export async function extractZipEntriesInBrowser(
   bytes: Uint8Array,
-  maxBytes = 30 * 1024 * 1024,
+  maxBytes = MAX_TOTAL_UNCOMPRESSED_BYTES,
+  maxEntries = MAX_ZIP_ENTRIES,
 ): Promise<Array<{ name: string; data: Uint8Array }>> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
@@ -76,44 +125,72 @@ async function extractZipEntriesInBrowser(
   }
   if (eocd < 0) return [];
 
-  const count = view.getUint16(eocd + 10, true);
+  const diskEntries = view.getUint16(eocd + 10, true);
+  const totalEntries = view.getUint16(eocd + 12, true);
+  const count = Math.max(diskEntries, totalEntries);
+  if (count > maxEntries) {
+    throw new Error(
+      `Extracción ZIP abortada: excede el límite seguro de ${maxEntries} entradas (${count}).`,
+    );
+  }
+
   let ptr = view.getUint32(eocd + 16, true);
   const out: Array<{ name: string; data: Uint8Array }> = [];
-  let total = 0;
+  let totalUncompressedBytes = 0;
   const dec = new TextDecoder("utf-8");
 
-  for (let idx = 0; idx < count && ptr + 46 <= bytes.byteLength; idx++) {
+  for (let idx = 0; idx < count && ptr >= 0 && ptr + 46 <= bytes.byteLength; idx++) {
     if (view.getUint32(ptr, true) !== 0x02014b50) break;
     const method = view.getUint16(ptr + 10, true);
     const compSize = view.getUint32(ptr + 20, true);
-    const uncompSize = view.getUint32(ptr + 24, true);
     const nameLen = view.getUint16(ptr + 28, true);
     const extraLen = view.getUint16(ptr + 30, true);
     const commentLen = view.getUint16(ptr + 32, true);
     const localOffset = view.getUint32(ptr + 42, true);
 
+    if (ptr + 46 + nameLen > bytes.byteLength) {
+      throw new Error("Archivo ZIP inválido: cabecera central truncada.");
+    }
+
     const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
     ptr += 46 + nameLen + extraLen + commentLen;
 
-    if (name.endsWith("/") || uncompSize === 0 || total + uncompSize > maxBytes) continue;
+    if (name.endsWith("/")) continue;
+
+    if (localOffset < 0 || localOffset + 30 > bytes.byteLength) {
+      throw new Error(`Archivo ZIP inválido: offset local fuera de rango para "${name}".`);
+    }
+
     const lNameLen = view.getUint16(localOffset + 26, true);
     const lExtraLen = view.getUint16(localOffset + 28, true);
     const start = localOffset + 30 + lNameLen + lExtraLen;
-    const slice = bytes.subarray(start, start + compSize);
-
-    let unpacked: Uint8Array | null = null;
-    if (method === 0) {
-      unpacked = slice;
-    } else if (method === 8) {
-      try {
-        unpacked = await decompressBytes(slice, "deflate-raw");
-      } catch {
-        continue;
-      }
+    if (compSize < 0 || start < localOffset + 30 || start + compSize > bytes.byteLength) {
+      throw new Error(`Archivo ZIP inválido: límites de entrada fuera de rango para "${name}".`);
     }
-    if (unpacked) {
-      total += unpacked.byteLength;
-      out.push({ name, data: unpacked });
+
+    const remainingBudget = maxBytes - totalUncompressedBytes;
+    if (remainingBudget < 0) {
+      throw new Error(`Descompresión abortada: excede el límite seguro acumulado de ${maxBytes} bytes.`);
+    }
+
+    const compSlice = bytes.subarray(start, start + compSize);
+    let entryBytes: Uint8Array | null = null;
+
+    if (method === 0) {
+      if (compSlice.byteLength > remainingBudget) {
+        throw new Error(`Descompresión abortada: excede el límite seguro acumulado de ${maxBytes} bytes.`);
+      }
+      entryBytes = compSlice;
+    } else if (method === 8) {
+      entryBytes = await decompressBytes(compSlice, "deflate-raw", remainingBudget);
+    }
+
+    if (entryBytes) {
+      totalUncompressedBytes += entryBytes.byteLength;
+      if (totalUncompressedBytes > maxBytes) {
+        throw new Error(`Descompresión abortada: excede el límite seguro acumulado de ${maxBytes} bytes.`);
+      }
+      out.push({ name, data: entryBytes });
     }
   }
   return out;

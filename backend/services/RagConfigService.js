@@ -13,6 +13,7 @@ const { encrypt } = require('../lib/crypto');
 const modelCrypto = require('../lib/modelCrypto');
 const ragNodeRepository = require('../repositories/RagNodeRepository');
 const catalogReadCacheProxy = require('../proxies/CatalogReadCacheProxy');
+const { invalidateInferenceContext } = require('../lib/inferenceContextCache');
 const verifyOwnership = (ragId, userId) => ragNodeRepository.verifyOwnership(ragId, userId);
 
 /**
@@ -153,6 +154,7 @@ const updateModels = async (ragId, userId, models) => {
         if (error) throw error;
     }
 
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -183,6 +185,7 @@ const updatePricing = async (ragId, userId, pricingModel, pricePerCall) => {
 
     const { error } = await supabase.from('rag_configs').update({ advanced }).eq('rag_id', ragId);
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -216,6 +219,7 @@ const updateRagasMetrics = async (ragId, userId, ragasMetrics) => {
     const { error: nodeError } = await supabase.from('rag_nodes').update({ is_competition: true }).eq('id', ragId);
     if (nodeError) throw nodeError;
 
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -252,6 +256,7 @@ const updateLicense = async (ragId, userId, license) => {
 
     const { error } = await supabase.from('rag_configs').update({ advanced }).eq('rag_id', ragId);
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
 };
 
@@ -310,6 +315,7 @@ const updateAdvancedConfig = async (ragId, userId, configUpdates) => {
         .eq('rag_id', ragId);
 
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };

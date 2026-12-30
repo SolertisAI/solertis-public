@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockExtractor = vi.fn(async (text: string) => ({
   data: new Float32Array(
@@ -20,6 +20,9 @@ import {
   embedSingleText,
   formatEdgeTextForModel,
   vectorizeDocumentForEdgeIngest,
+  releaseEdgeWorker,
+  WORKER_IDLE_TTL_MS,
+  WORKER_REQUEST_TIMEOUT_MS,
 } from "./edgeAiEmbedder";
 
 describe("edgeAiEmbedder (DT6 Opción B)", () => {
@@ -162,5 +165,98 @@ describe("edgeAiEmbedder (DT6 Opción B)", () => {
         process.env.NEXT_PUBLIC_EDGE_AI_E5_PREFIXES_ENABLED = prevFlag;
       }
     }
+  });
+
+  describe("Web Worker lifecycle, idle auto-termination, timeout & no silent fallback", () => {
+    const origWorker = globalThis.Worker;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const origUserAgent = navigator.userAgent;
+
+    class FakeWorker {
+      static instances: FakeWorker[] = [];
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      terminated = false;
+      messages: Array<{ id: number; type: string; texts?: string[]; hfModel?: string }> = [];
+      postMessageHandler?: (msg: { id: number; type: string; texts?: string[]; hfModel?: string }, worker: FakeWorker) => void;
+
+      constructor(_url: string, _opts?: WorkerOptions) {
+        FakeWorker.instances.push(this);
+      }
+
+      postMessage(msg: { id: number; type: string; texts?: string[]; hfModel?: string }) {
+        this.messages.push(msg);
+        this.postMessageHandler?.(msg, this);
+      }
+
+      terminate() {
+        this.terminated = true;
+      }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      FakeWorker.instances = [];
+      Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 Chrome/120.0", configurable: true });
+      URL.createObjectURL = vi.fn(() => "blob:fake-edge-worker");
+      URL.revokeObjectURL = vi.fn();
+      globalThis.Worker = FakeWorker as unknown as typeof Worker;
+      releaseEdgeWorker();
+    });
+
+    afterEach(() => {
+      releaseEdgeWorker();
+      vi.useRealTimers();
+      globalThis.Worker = origWorker;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      Object.defineProperty(navigator, "userAgent", { value: origUserAgent, configurable: true });
+    });
+
+    it("auto-terminates idle Web Worker after WORKER_IDLE_TTL_MS", async () => {
+      const vec = [0.1, 0.2, 0.3];
+      const promise = embedSingleText("hola mundo", "edge-bge-small-en-v1.5", { useWorker: true });
+      const worker = FakeWorker.instances[0];
+      expect(worker).toBeDefined();
+      const msg = worker.messages[0];
+      worker.onmessage?.({ data: { id: msg.id, ok: true, vectors: [vec] } } as MessageEvent);
+
+      await expect(promise).resolves.toEqual(vec);
+      expect(worker.terminated).toBe(false);
+
+      vi.advanceTimersByTime(WORKER_IDLE_TTL_MS - 1);
+      expect(worker.terminated).toBe(false);
+
+      vi.advanceTimersByTime(1);
+      expect(worker.terminated).toBe(true);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:fake-edge-worker");
+    });
+
+    it("times out pending worker request without silently falling back to main thread", async () => {
+      const promise = embedSingleText("timeout test", "edge-bge-small-en-v1.5", { useWorker: true });
+      const assertion = expect(promise).rejects.toThrow(/timed out/i);
+
+      await vi.advanceTimersByTimeAsync(WORKER_REQUEST_TIMEOUT_MS);
+      await assertion;
+
+      expect(mockExtractor).not.toHaveBeenCalled();
+    });
+
+    it("propagates worker error without falling back to main thread and releaseEdgeWorker rejects in-flight", async () => {
+      const errPromise = embedSingleText("boom", "edge-bge-small-en-v1.5", { useWorker: true });
+      const worker = FakeWorker.instances[0];
+      worker.onerror?.({ message: "WASM OOM" } as ErrorEvent);
+      await expect(errPromise).rejects.toThrow(/WASM OOM/);
+      expect(worker.terminated).toBe(true);
+      expect(mockExtractor).not.toHaveBeenCalled();
+
+      const inFlight = embedSingleText("cancel me", "edge-bge-small-en-v1.5", { useWorker: true });
+      const worker2 = FakeWorker.instances[1];
+      releaseEdgeWorker("manual cleanup");
+      await expect(inFlight).rejects.toThrow(/manual cleanup/);
+      expect(worker2.terminated).toBe(true);
+      expect(mockExtractor).not.toHaveBeenCalled();
+    });
   });
 });

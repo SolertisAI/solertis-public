@@ -19,6 +19,7 @@
 
 const defaultSupabase = require('../../lib/supabase');
 const defaultLogger = require('../../lib/logger');
+const { invalidateInferenceContext } = require('../../lib/inferenceContextCache');
 
 const DEFAULT_USER_MAX_BYTES = Number(process.env.USER_COMMUNITY_MAX_BYTES) || 60 * 1024 * 1024; // 60 MB
 const DEFAULT_USER_MAX_NODES = Number(process.env.USER_COMMUNITY_MAX_NODES) || 25000;
@@ -277,6 +278,7 @@ class CommunityQuotaAndHardCapGuard {
       this.logger.warn({ err: error.message, ragId }, '[CommunityQuotaGuard] Falló atomic_increment_rag_storage_usage');
       return null;
     }
+    invalidateInferenceContext(ragId);
     return data;
   }
 }

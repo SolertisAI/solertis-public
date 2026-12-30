@@ -207,7 +207,7 @@ describe('ApiKeyRepository — Hashing de API keys (T3)', () => {
     expect(await ApiKeyRepository.findByApiKey(created.api_key)).toBeNull();
   });
 
-  it('debe soportar lookup legacy por valor plano durante la release de transición (key sin api_key_hash)', async () => {
+  it('no debe consultar la columna legada api_key (eliminada en Contract) y debe retornar null para keys sin api_key_hash', async () => {
     const legacyKey = 'sk-rag-legacy00000000000000000000000000';
     supabaseMock.__db.consumer_api_keys.push({
       id: 'key-legacy-1',
@@ -221,8 +221,7 @@ describe('ApiKeyRepository — Hashing de API keys (T3)', () => {
     });
 
     const found = await ApiKeyRepository.findByApiKey(legacyKey);
-    expect(found).not.toBeNull();
-    expect(found.id).toBe('key-legacy-1');
+    expect(found).toBeNull();
   });
 });
 

@@ -70,6 +70,7 @@ class RagSyncOutboxWorker {
     });
     this._started = false;
     this._isProcessing = false;
+    this._inFlightPromise = null;
   }
 
   /**
@@ -115,6 +116,57 @@ class RagSyncOutboxWorker {
   }
 
   /**
+   * Detiene nuevos claims/polls y espera a que el lote en curso finalice o venza `timeoutMs`.
+   * @param {number} [timeoutMs=10000]
+   * @returns {Promise<{ drained: boolean, timedOut: boolean }>}
+   */
+  async drain(timeoutMs = 10000) {
+    this.stop();
+    if (!this._inFlightPromise && !this._isProcessing) {
+      return { drained: true, timedOut: false };
+    }
+
+    const inFlight = this._inFlightPromise;
+    let timer = null;
+    let timedOut = false;
+
+    try {
+      if (inFlight) {
+        const timeoutPromise = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, timeoutMs);
+          if (typeof timer.unref === 'function') timer.unref();
+        });
+        await Promise.race([inFlight, timeoutPromise]);
+      } else {
+        const deadline = Date.now() + timeoutMs;
+        while (this._isProcessing && Date.now() < deadline) {
+          await new Promise((resolve) => {
+            timer = setTimeout(resolve, 25);
+            if (typeof timer.unref === 'function') timer.unref();
+          });
+        }
+        timedOut = this._isProcessing;
+      }
+
+      if (timedOut) {
+        this.logger.warn({ timeoutMs }, '[RagSyncOutboxWorker] drain() alcanzó timeout con lote aún en vuelo');
+      } else {
+        this.logger.info('[RagSyncOutboxWorker] drain() completado limpiamente');
+      }
+
+      return { drained: !timedOut, timedOut };
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+  }
+
+  /**
    * Reclama y procesa un lote de eventos pendientes de `rag_sync_outbox`.
    *
    * @returns {Promise<{ claimed: number, completed: number, retried: number, deadLettered: number }>}
@@ -125,6 +177,10 @@ class RagSyncOutboxWorker {
     }
 
     this._isProcessing = true;
+    let resolveInFlight;
+    this._inFlightPromise = new Promise((resolve) => {
+      resolveInFlight = resolve;
+    });
     const stats = { claimed: 0, completed: 0, retried: 0, deadLettered: 0 };
 
     try {
@@ -158,6 +214,8 @@ class RagSyncOutboxWorker {
       return stats;
     } finally {
       this._isProcessing = false;
+      resolveInFlight();
+      this._inFlightPromise = null;
     }
   }
 

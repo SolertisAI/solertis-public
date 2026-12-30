@@ -40,6 +40,7 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 | **`401 Unauthorized`** | Token JWT ausente o inválido en rutas protegidas. | `AuthMiddleware.requireAuth` rechaza la petición. |
 | **`403 Forbidden`** | Nodo RAG inexistente o privado ajeno (`visibility != 'public'` y `creator_id != userId`). | `RagVisibilityGuard` bloquea la inyección de señales en nodos privados. |
 | **`409 Conflict`** | El usuario ya registró feedback para ese `(ragId, itemId, signalKey)` (`23505` o hit en Redis). | `FeedbackDeduplicationGuard` / `SignalRepository` protege la unicidad (M2). |
+| **`413 Payload Too Large`** | Payload JSON supera el límite global `1 MB` en `/api/rags/:id/feedback`, `/report` o `/api/docs/feedback` (`D11`). | Express rechaza antes del controlador; el tier de `5 MB` queda reservado a `POST /api/rags/:id/notebooks` (ver [CU13_Comunidad_RAG_Fork_Estrella_Discusiones](CU13_Comunidad_RAG_Fork_Estrella_Discusiones.md)) y rutas de creación/ingesta RAG. |
 | **`429 Too Many Requests`** | Supera `feedbackRateLimiter` (`30/min`) o ventana de deduplicación en `docs_feedback` (`3600 s`). | El limitador / guarda rechaza con cabecera `X-RateLimit-*`. |
 
 ### Postcondiciones y Reglas de Negocio
@@ -47,6 +48,10 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 - **Protección anti-fabricación de evidencia (`S5`, peso `0.85`)**: Un usuario solo puede emitir un voto por `(ragId, itemId, signalKey)` sobre nodos públicos o propios.
 - **Desacoplamiento con CU06**: `control_GestionarFeedbackYDocs` no importa repositorios de CU06; delega vía `UtilityEvidenceBridge` (`Observer`) en `UtilityLedgerService`.
 - **Agregación SQL en Docs**: Las métricas de documentación se calculan en PostgreSQL vía RPC para evitar el truncamiento silencioso de 1,000 filas de PostgREST.
+- **Tiering HTTP (`D11`), Tráfico Cero en `/docs` (`D14`) y Error Boundaries / `statusCode` (`D15`, Fase 2, 2026-12-30)**:
+  - **Tiering `express.json` (`D11`):** los endpoints de feedback/documentación de CU16 operan bajo el límite global endurecido `express.json({ limit: "1mb" })` (HTTP `413`), mientras que el soporte de payloads JSON hasta `5mb` se reserva explícitamente en `backend/index.js` a `POST /api/rags/:id/notebooks` (documentado en [CU13_Comunidad_RAG_Fork_Estrella_Discusiones](CU13_Comunidad_RAG_Fork_Estrella_Discusiones.md)) y las rutas de creación/ingesta (`CU01`/`CU02`).
+  - **Tráfico cero anónimo en el portal `/docs` (`D14`):** `AuthContext` no invoca `DELETE /api/auth/session` durante `INITIAL_SESSION` sin sesión y `Providers.tsx` no ejecuta `loadRegistry()` al montar, eliminando llamadas innecesarias en visitas anónimas a `/docs`.
+  - **Error Boundaries y `ApiRequestError.statusCode` (`D15`):** el portal queda protegido por `app/error.tsx`, `app/global-error.tsx` (auto-reload único anti-bucle en `sessionStorage` ante `ChunkLoadError`) y `app/not-found.tsx`, y los clientes HTTP tipados propagan `ApiRequestError.statusCode` para evitar reintentos inútiles ante errores `4xx`.
 
 ---
 
@@ -532,8 +537,8 @@ Esquemas de referencia: [DER_04_Aprendizaje_Continuo_Utility_Ledger](../D_entida
 
 | Nodo (`Recursos_hardware/`) | Función en CU16 | Parámetro / Restricción Clave |
 | :--- | :--- | :--- |
-| **[01_Cliente_Navegador_Edge](../Recursos_hardware/01_Cliente_Navegador_Edge.md)** | Renderiza `FeedbackAndDocsUI` (botones de utilidad en chat, autoreporte y documentación). | Envío con Bearer JWT en mutaciones. |
+| **[01_Cliente_Navegador_Edge](../Recursos_hardware/01_Cliente_Navegador_Edge.md)** | Renderiza `FeedbackAndDocsUI` (botones de utilidad en chat, autoreporte y portal `/docs`). | Envío con Bearer JWT en mutaciones; tráfico cero en visitas anónimas a `/docs` (`D14`); cubierto por `app/error.tsx`, `app/global-error.tsx`, `app/not-found.tsx` y `ApiRequestError.statusCode` (`D15`). |
 | **[02_Vercel_Edge_CDN](../Recursos_hardware/02_Vercel_Edge_CDN.md)** | Sirve el frontend Next.js y enruta peticiones `/api/rags/:id/*` y `/api/docs/*`. | Distribución Edge sin estado. |
-| **[03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md)** | Ejecuta Express API (`control_GestionarFeedbackYDocs`, guardas, estrategias y puente `UtilityEvidenceBridge`). | `ipPreLimiter` (`300 req/min` local) + fallback en memoria LRU máx. `10000` entradas si Redis cae. |
+| **[03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md)** | Ejecuta Express API (`control_GestionarFeedbackYDocs`, guardas, estrategias y puente `UtilityEvidenceBridge`). | Límite global `express.json({ limit: "1mb" })` (`413`, vs `5mb` en `POST /api/rags/:id/notebooks` y rutas de ingesta, `D11`); `ipPreLimiter` (`300 req/min` local) + fallback en memoria LRU máx. `10000` entradas si Redis cae. |
 | **[05_Upstash_Redis](../Recursos_hardware/05_Upstash_Redis.md)** | Rate limiting atómico Lua (`feedback` `30/min`, `action` `20/min`), deduplicación (`86400 s` RAG / `3600 s` Docs) y caché `docs:stats:*` (`300 s`, servida delante por **micro-caché L1 de `10s`** en `RedisCache` con allowlist acotada y kill-switch `REDIS_L1_TTL_MS=0`). | `1 RTT` por incremento de ventana; socket único `ioredis`; invalidación sincrónica L1 + Redis en `del('docs:stats:*')`. |
 | **[06_Supabase_Cloud](../Recursos_hardware/06_Supabase_Cloud.md)** | Persistencia relacional, índice único parcial anti-duplicado y RPCs SQL de agregación y ledger. | Evita truncamiento PostgREST de `1,000` filas. |

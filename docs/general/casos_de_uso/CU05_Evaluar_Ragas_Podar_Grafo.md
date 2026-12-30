@@ -39,6 +39,7 @@ relacionado con
   - **R4 (Zero-Secrets)**: `job_queue` nunca serializa API keys ni credenciales Neo4j/Pinecone.
   - **R5**: `advanced.ragasEnabledMetrics` (booleanos) separado de `advanced.ragasMetrics` (puntajes).
   - **M1/M3/M4/M6**: `priority: 'cron'` explícito en `LLMHelper`, `Xenova/multilingual-e5-small` (384d) único modelo Edge activo, `EPSILON_DELTA_Q = 0.02`, y `total_dato_nodes` preservado en `backup_snapshot`.
+  - **Hardening RPC `search_community_benchmarks` (Fase 1, 2026-12-30 — `D03`)**: la RPC `SECURITY DEFINER` `search_community_benchmarks` queda restringida exclusivamente a `service_role` (`REVOKE ALL ... FROM PUBLIC, anon, authenticated`) con `search_path = public, pg_temp` (migración `20261230120000_phase1_security_rpc_hardening.sql`); toda consulta desde frontend pasa vía backend (`GET /api/rags/community/search`).
 
 ---
 
@@ -644,6 +645,6 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- |
 | **Navegador (Edge)** | Dispara `/evaluate` y `/prune/apply`, pollea estado de jobs activos. | `useAsyncJob` cada `2_000 ms` solo con jobs activos (`refetchOnWindowFocus: true`). | [01_Cliente_Navegador_Edge](../Recursos_hardware/01_Cliente_Navegador_Edge.md) |
 | **Render Backend** | Ejecuta `JobQueueService`, `StandardRagasEvaluator`, `PruningSuggestionObserver` y `GraphPruningService`. | `AdaptivePollScheduler` (`1 s -> 15 s`, locks cada `60 s`, `wake()`), cola ONNX `priority: 'cron'`, `EPSILON_DELTA_Q = 0.02`; reintentos ante `isTransientCapacityError` (`INITIAL_RETRY_MS = 5000`, `MAX_RETRY_MS = 300000`, `MAX_RETRIES = 3`). | [03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md), [DS_Cola_Trabajos_y_Outbox](../diagramas_de_secuencia/DS_Cola_Trabajos_y_Outbox.md) |
-| **Supabase PG** | Persiste evaluaciones, comandos de poda (`backup_snapshot`) y `job_queue` (*zero-secrets*, R4). | Índice `graph_pruning_commands(rag_id, status, created_at DESC)`; proyección escalar `total_dato_nodes:backup_snapshot->total_dato_nodes` (M6). | [06_Supabase_Cloud](../Recursos_hardware/06_Supabase_Cloud.md) |
+| **Supabase PG** | Persiste evaluaciones, comandos de poda (`backup_snapshot`) y `job_queue` (*zero-secrets*, R4). | Índice `graph_pruning_commands(rag_id, status, created_at DESC)`; proyección escalar `total_dato_nodes:backup_snapshot->total_dato_nodes` (M6); `search_community_benchmarks` restringida a `service_role` con `search_path = public, pg_temp` (`D03`). | [06_Supabase_Cloud](../Recursos_hardware/06_Supabase_Cloud.md) |
 | **Neo4j / Pinecone** | Recupera contexto de evaluación y ejecuta `pruneUnusedDataNodes` (`Neo4jHelper` / `Neo4jGraphDB`). | `driverCache` LRU+TTL con *refcount*, caché `SHOW INDEXES` (5 min), timeout `8000 ms` en `vectorSearch`. | [DER_07_Grafo_Vectores_Neo4j](../D_entidad_Relacion/DER_07_Grafo_Vectores_Neo4j.md) |
 | **APIs LLM** | Generación de respuestas y puntuación de métricas RAGAS como juez. | Claves resueltas en runtime desde BD cifrada; diferimiento `SYSTEM_CRITICAL_DEFERRED` (`503`) si `SystemHealthGovernor` está en `CRITICAL`. | [03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md) |

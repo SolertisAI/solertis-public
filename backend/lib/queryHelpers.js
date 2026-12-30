@@ -65,6 +65,9 @@ const CONSUMER_API_KEY_SAFE = 'id, user_id, rag_id, name, api_key_prefix, provid
 // Proyección completa de consumer_api_keys (incluye columna cifrada, sin valor plano)
 const CONSUMER_API_KEY_WITH_CREDENTIALS = 'id, user_id, rag_id, name, api_key_prefix, provider_name, provider_api_key_encrypted, status, scopes, rate_limit_rpm, last_used_at, expires_at, revoked_at, created_at';
 
+// Proyección explícita de sql_source_configs para ingesta SQL (sin SELECT *)
+const SQL_SOURCE_CONFIG_INGEST_FIELDS = 'id, data_source_id, db_type, connection_string_enc, tables_to_ingest, column_mapping';
+
 module.exports = {
     USER_PROFILE_FIELDS,
     RAG_NODE_SUMMARY,
@@ -85,6 +88,7 @@ module.exports = {
     CAMPAIGN_SAFE_FIELDS,
     CONSUMER_API_KEY_SAFE,
     CONSUMER_API_KEY_WITH_CREDENTIALS,
+    SQL_SOURCE_CONFIG_INGEST_FIELDS,
     /**
      * Convierte un título de RAG a un slug legible para IDs de modelo.
      * Ej: "Evaluación Basket Cuántico" → "evaluacion-basket-cuantico"

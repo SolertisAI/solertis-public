@@ -18,5 +18,8 @@ const authEs = {
   "auth.registerButton": "CREAR CUENTA",
   "auth.termsDpaLink": "Términos y Condiciones · DPA",
   "auth.securityFooter": "Cifrado de datos AES-256 activo · Conexión directa a Supabase Auth",
+  "auth.passwordHint": "Mínimo 8 caracteres, incluyendo letras y números (verificada contra filtraciones).",
+  "auth.passwordPolicyError": "La contraseña debe tener al menos 8 caracteres e incluir letras y números.",
+  "auth.passwordLeakedError": "Esta contraseña aparece en filtraciones públicas conocidas. Elige una contraseña única y más segura.",
 };
 export default authEs;

@@ -132,7 +132,10 @@ const { EscrowRepository, supabase } = (() => {
                     if (mockDb.__rpcAvailable === false) {
                         return {
                             data: null,
-                            error: { message: 'function "atomic_settle_chat_escrow_with_fee" does not exist' },
+                            error: {
+                                code: '42883',
+                                message: 'function "atomic_settle_chat_escrow_with_fee" does not exist',
+                            },
                         };
                     }
                     const hold = mockDb.escrow_holds.find(h => h.id === params.p_escrow_id);

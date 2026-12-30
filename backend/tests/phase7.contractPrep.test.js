@@ -275,7 +275,7 @@ describe('Phase 7 — Contract Prep, Secret Backfill & Static Audit', () => {
   describe('20261122_phase3_contract.sql migration verification', () => {
     const migrationPath = path.resolve(
       __dirname,
-      '../../supabase/migrations/20261122_phase3_contract.sql'
+      '../../supabase/migrations_legacy/20261122_phase3_contract.sql'
     );
 
     test('exists and contains safety guards, append-only trigger, unique index, nullification, and Neo4j note', () => {
@@ -316,7 +316,7 @@ describe('Phase 7 — Contract Prep, Secret Backfill & Static Audit', () => {
   describe('20261129_phase7_drop_nullified_secret_columns.sql & DT14 Final Contract Closure', () => {
     const dropMigrationPath = path.resolve(
       __dirname,
-      '../../supabase/migrations/20261129_phase7_drop_nullified_secret_columns.sql'
+      '../../supabase/migrations_legacy/20261129_phase7_drop_nullified_secret_columns.sql'
     );
 
     test('exists, verifies 0 non-null rows in DO $$ block, and drops api_key and headers columns', () => {

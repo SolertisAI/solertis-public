@@ -22,26 +22,25 @@ const ApiKeyRepository = require('../repositories/ApiKeyRepository');
 const RagNodeRepository = require('../repositories/RagNodeRepository');
 const RagConfigRepository = require('../repositories/RagConfigRepository');
 const { extractApiKey } = require('../lib/authHelpers');
+const { BoundedLruMap } = require('../lib/boundedLruMap');
+const { getOrLoadInferenceContext } = require('../lib/inferenceContextCache');
 const logger = require('../lib/logger');
 
 const DEFAULT_MCP_RPM = 120;
 const LAST_USED_THROTTLE_MS = 60 * 1000;
+const FALLBACK_CACHE_MAX_SIZE = 1000;
+const LAST_TOUCH_MAX_SIZE = 1000;
 
 const createInMemoryCacheFallback = () => {
-  const store = new Map();
-  const windows = new Map();
+  const store = new BoundedLruMap({ maxSize: FALLBACK_CACHE_MAX_SIZE });
+  const windows = new BoundedLruMap({ maxSize: FALLBACK_CACHE_MAX_SIZE, ttlMs: 60 * 1000 });
   return {
     async get(key) {
-      const entry = store.get(key);
-      if (!entry) return null;
-      if (entry.expiresAt && entry.expiresAt <= Date.now()) {
-        store.delete(key);
-        return null;
-      }
-      return entry.value;
+      const value = store.get(key);
+      return value === undefined ? null : value;
     },
     async setEx(key, ttlSeconds, value) {
-      store.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+      store.set(key, value, ttlSeconds * 1000);
     },
     async del(key) {
       store.delete(key);
@@ -52,7 +51,7 @@ const createInMemoryCacheFallback = () => {
       const windowMs = windowSeconds * 1000;
       const entry = windows.get(key);
       if (!entry || entry.resetAt <= now) {
-        windows.set(key, { count: 1, resetAt: now + windowMs });
+        windows.set(key, { count: 1, resetAt: now + windowMs }, windowMs);
         return 1;
       }
       entry.count += 1;
@@ -102,9 +101,25 @@ const createMcpRagAuth = (deps = {}) => {
   const apiKeyRepo = deps.apiKeyRepository || ApiKeyRepository;
   const ragNodeRepo = deps.ragNodeRepository || RagNodeRepository;
   const ragConfigRepo = deps.ragConfigRepository || RagConfigRepository;
+  const hasCustomRepos = Boolean(deps.ragConfigRepository || deps.ragNodeRepository);
   const requiredScopeDefault = deps.requiredScope !== undefined ? deps.requiredScope : 'mcp';
   const lastUsedThrottleMs = deps.lastUsedThrottleMs ?? LAST_USED_THROTTLE_MS;
-  const lastTouchMap = new Map();
+  const lastTouchMap = new BoundedLruMap({ maxSize: LAST_TOUCH_MAX_SIZE, ttlMs: lastUsedThrottleMs });
+
+  const loadInferenceCtx = async (targetRagId) => {
+    const loader = async () => {
+      const [ragNode, ragConfig] = await Promise.all([
+        typeof ragNodeRepo.findByIdForInference === 'function'
+          ? ragNodeRepo.findByIdForInference(targetRagId)
+          : null,
+        typeof ragConfigRepo.findByRagId === 'function'
+          ? ragConfigRepo.findByRagId(targetRagId)
+          : null,
+      ]);
+      return { ragNode: ragNode || null, ragConfig: ragConfig || null };
+    };
+    return hasCustomRepos ? loader() : getOrLoadInferenceContext(targetRagId, loader);
+  };
 
   return async (req, res, next) => {
     try {
@@ -168,27 +183,19 @@ const createMcpRagAuth = (deps = {}) => {
           return jsonRpcError(res, 403, -32002, 'Esta API key no tiene acceso a este RAG.');
         }
 
-        const [ragNode, ragConfig] = await Promise.all([
-          typeof ragNodeRepo.findByIdForInference === 'function' ? ragNodeRepo.findByIdForInference(ragId) : null,
-          typeof ragConfigRepo.findByRagId === 'function' ? ragConfigRepo.findByRagId(ragId) : null,
-        ]);
+        const ctx = await loadInferenceCtx(ragId);
 
         req.apiKeyId = keyRecord.id;
         req.apiKeyRecord = keyRecord;
         req.callerUserId = keyRecord.user_id;
         req.ragId = ragId;
-        req.ragNode = ragNode || null;
-        req.ragConfig = ragConfig || null;
+        req.ragNode = ctx?.ragNode || null;
+        req.ragConfig = ctx?.ragConfig || null;
       } else {
         // 6. Key global (sin rag_id): verificar que el creador del RAG sea el dueño de la key
-        const [ragNode, ragConfig] = await Promise.all([
-          typeof ragNodeRepo.findByIdForInference === 'function'
-            ? ragNodeRepo.findByIdForInference(ragId)
-            : null,
-          typeof ragConfigRepo.findByRagId === 'function'
-            ? ragConfigRepo.findByRagId(ragId)
-            : null,
-        ]);
+        const ctx = await loadInferenceCtx(ragId);
+        const ragNode = ctx?.ragNode || null;
+        const ragConfig = ctx?.ragConfig || null;
 
         const ragCreatorId = ragNode?.creator_id
           || (typeof ragNodeRepo.getCreatorId === 'function' ? await ragNodeRepo.getCreatorId(ragId) : null);

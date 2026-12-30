@@ -1,6 +1,7 @@
 import { API_BASE_URL, getJwt } from "./apiClient";
 import { apiRequest } from "./apiClient";
 import type { UserProfile } from "@/data/profile";
+import type { ApiRagNode } from "@/types/api";
 import { mapRawRole } from "@/lib/roles";
 
 /** Maps raw API user object to UserProfile. */
@@ -38,6 +39,17 @@ export const userService = {
   async getUserByUsername(username: string): Promise<UserProfile> {
     const res = await apiRequest<{ data: any }>(`/users/${username}`);
     return mapApiUserToProfile(res.data);
+  },
+
+  /**
+   * GET /api/users/:username/rags — lightweight privacy-safe RAGs for a profile page.
+   * Returns private RAGs only when the authenticated viewer is the profile owner.
+   */
+  async getUserRags(username: string): Promise<ApiRagNode[]> {
+    const res = await apiRequest<{ rags?: ApiRagNode[] }>(
+      `/users/${encodeURIComponent(username)}/rags`
+    );
+    return Array.isArray(res?.rags) ? res.rags : [];
   },
 
   /**

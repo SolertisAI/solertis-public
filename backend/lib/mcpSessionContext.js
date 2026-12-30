@@ -323,6 +323,36 @@ class McpSessionStore {
   }
 
   /**
+   * Cierra ordenadamente todas las sesiones SSE/MCP locales activas en este proceso
+   * sin lanzar excepciones no capturadas y limpia el registro local.
+   * @returns {Promise<{ closed: number, errors: number }>}
+   */
+  async closeAllLocalSessions() {
+    const entries = Array.from(this._localTransports.entries());
+    this._localTransports.clear();
+
+    let closed = 0;
+    let errors = 0;
+
+    for (const [sessionId, local] of entries) {
+      try {
+        if (local?.transport && typeof local.transport.close === 'function') {
+          await Promise.resolve(local.transport.close());
+        }
+        if (local?.server && typeof local.server.close === 'function') {
+          await Promise.resolve(local.server.close());
+        }
+        closed += 1;
+      } catch (err) {
+        errors += 1;
+        this.logger.warn({ err, sessionId }, '[mcpSessionContext] Error cerrando sesión SSE/MCP local durante shutdown');
+      }
+    }
+
+    return { closed, errors };
+  }
+
+  /**
    * Barrido de transports SSE locales inactivos.
    */
   async sweepExpiredSessions() {

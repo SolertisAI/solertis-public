@@ -18,7 +18,7 @@ export default function RagRoute({ params }: { params: Promise<{ id: string }> }
   const { profile } = useAuth();
   const { requireAuth } = useGuestGuard();
   
-  const { data: rag, isLoading, error } = useRag(resolvedParams.id);
+  const { data: rag, isLoading, error, refetch } = useRag(resolvedParams.id);
   const queryClient = useQueryClient();
 
   if (isLoading) {
@@ -33,10 +33,44 @@ export default function RagRoute({ params }: { params: Promise<{ id: string }> }
   }
 
   if (error || !rag) {
+    const status =
+      (error as { statusCode?: number; status?: number } | null | undefined)?.statusCode ??
+      (error as { status?: number } | null | undefined)?.status;
+    const isUnavailable = Boolean(error && (status === 0 || status === undefined || status >= 500));
+
+    if (isUnavailable) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-deep)] px-4 text-center">
+          <h1 className="pixel-clean text-xl font-bold uppercase tracking-wider text-amber-400">
+            Servicio temporalmente no disponible
+          </h1>
+          <p className="mt-2 max-w-md mono text-xs text-white/60">
+            No se pudo cargar este nodo por un problema de conexión o del servidor.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="rounded border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan)]/10 px-4 py-2 mono text-xs font-bold uppercase tracking-wider text-[var(--accent-cyan)] transition-colors hover:bg-[var(--accent-cyan)]/20"
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="rounded border border-white/15 px-4 py-2 mono text-xs uppercase tracking-wider text-white/70 transition-colors hover:border-white/30 hover:text-white"
+            >
+              {t("docs.backToStart")}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-deep)]">
-        <h1 className="text-xl text-red-500 font-bold">Error 404</h1>
-        <p className="text-white/60 mb-4">{t("docs.nodeNotFound")}</p>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-deep)] px-4 text-center">
+        <h1 className="text-xl font-bold text-red-500">404 No encontrado</h1>
+        <p className="mb-4 mt-2 text-white/60">{t("docs.nodeNotFound")}</p>
         <button onClick={() => router.push("/")} className="text-[var(--accent-cyan)] hover:underline">
           {t("docs.backToStart")}
         </button>

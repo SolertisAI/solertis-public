@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { UserProfilePage } from "@/components/openrag/UserProfilePage";
 import { Footer } from "@/components/openrag/Footer";
 import { useAuth } from "@/context/AuthContext";
-import { useRags } from "@/hooks/useRagQueries";
+import { snakeToCamelRag, type RagNetwork } from "@/data/rags";
 import { useEffect, useState } from "react";
 import { userService, authService } from "@/services";
 import type { UserProfile } from "@/data/profile";
@@ -19,21 +19,36 @@ export default function ProfileRoute({ params }: { params: Promise<{ username: s
   const { profile, refreshProfile, user, loading: authLoading, requestLoginFromGuest } = useAuth();
   
   const [targetProfile, setTargetProfile] = useState<any>(null);
+  const [userRags, setUserRags] = useState<RagNetwork[]>([]);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
 
-  const { data: allRags } = useRags({ enabled: Boolean(user) });
-
   useEffect(() => {
+    let active = true;
     if (resolvedParams.username === profile?.username) {
       setTargetProfile(profile);
       setIsLoadingProfile(false);
     } else {
       userService.getUserByUsername(resolvedParams.username)
-        .then(data => setTargetProfile(data))
-        .catch(() => setTargetProfile(null))
-        .finally(() => setIsLoadingProfile(false));
+        .then(data => { if (active) setTargetProfile(data); })
+        .catch(() => { if (active) setTargetProfile(null); })
+        .finally(() => { if (active) setIsLoadingProfile(false); });
     }
+    return () => { active = false; };
   }, [resolvedParams.username, profile]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    userService
+      .getUserRags(resolvedParams.username)
+      .then((rows) => {
+        if (active) setUserRags(rows.map(snakeToCamelRag));
+      })
+      .catch(() => {
+        if (active) setUserRags([]);
+      });
+    return () => { active = false; };
+  }, [resolvedParams.username, user]);
 
   // Guard: espera auth.loading y en modo invitado muestra el CTA de registro.
   if (authLoading) {
@@ -82,7 +97,6 @@ export default function ProfileRoute({ params }: { params: Promise<{ username: s
     );
   }
 
-  const userRags = allRags?.filter((r) => r.owner === targetProfile.username) || [];
   const isOwnProfile = resolvedParams.username === profile?.username;
 
   const handleSave = async (updated: UserProfile) => {

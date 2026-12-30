@@ -14,6 +14,7 @@
 const logger = require('../../lib/logger');
 
 const DEFAULT_KEEP_ALIVE_MS = 5000;
+const activeStreams = new Set();
 
 class IResponseDeliveryStrategy {
   async executeAndDeliver(_res, _req, _targetCall, _adapter, _model, _meta) {
@@ -64,6 +65,23 @@ class SSEStreamStrategy extends IResponseDeliveryStrategy {
   }
 
   /**
+   * Cierra ordenadamente todos los streams SSE activos de `/v1/chat/completions`.
+   */
+  static closeAllActiveStreams() {
+    const streams = Array.from(activeStreams);
+    activeStreams.clear();
+    for (const res of streams) {
+      try {
+        if (res && !res.writableEnded && typeof res.end === 'function') {
+          res.end();
+        }
+      } catch (_) {
+        /* best-effort shutdown */
+      }
+    }
+  }
+
+  /**
    * Ejecuta la inferencia en modo streaming SSE OpenAI-compatible.
    */
   async executeAndDeliver(res, req, targetCall, adapter, model, meta = {}) {
@@ -75,6 +93,23 @@ class SSEStreamStrategy extends IResponseDeliveryStrategy {
     }
     if (typeof res.flushHeaders === 'function') {
       res.flushHeaders();
+    }
+
+    const unregisterStream = () => {
+      if (res) {
+        activeStreams.delete(res);
+        if (typeof res.removeListener === 'function') {
+          res.removeListener('close', unregisterStream);
+          res.removeListener('finish', unregisterStream);
+        }
+      }
+    };
+    if (res) {
+      activeStreams.add(res);
+      if (typeof res.on === 'function') {
+        res.on('close', unregisterStream);
+        res.on('finish', unregisterStream);
+      }
     }
 
     let clientAborted = false;
@@ -127,6 +162,7 @@ class SSEStreamStrategy extends IResponseDeliveryStrategy {
       if (req && typeof req.removeListener === 'function') {
         req.removeListener('close', onClose);
       }
+      unregisterStream();
       if (clientAborted && meta.isRagModel && meta.ragId) {
         this.handleClientAbort(meta.ragId, meta.callerUserId, meta.userMessage);
       }
@@ -192,4 +228,5 @@ module.exports = {
   SSEStreamStrategy,
   JSONResponseStrategy,
   DEFAULT_KEEP_ALIVE_MS,
+  closeAllActiveStreams: SSEStreamStrategy.closeAllActiveStreams,
 };

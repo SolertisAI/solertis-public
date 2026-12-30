@@ -19,6 +19,7 @@ const supabase = require('../lib/supabase');
 const { decrypt } = require('../lib/crypto');
 const { getClient } = require('./DatabaseConnectorFactory');
 const LLMHelper = require('./LLMHelper');
+const { DataSourceRepository } = require('../repositories/DataSourceRepository');
 
 // ─── Embedding config resolver ───────────────────────────────────────────────
 
@@ -171,22 +172,11 @@ const ingestSource = async (ragId, sourceId, neo4jConfig, opts = {}) => {
 
     console.log(`[SqlIngestion] Iniciando ingesta SQL para RAG ${ragId}, fuente ${sourceId}`);
 
-    // 1. Obtener configuración de la fuente SQL desde Supabase
-    const { data: dataSource, error: dsError } = await supabase
-        .from('data_sources')
-        .select('id, name, concepts')
-        .eq('id', sourceId)
-        .single();
-    if (dsError || !dataSource) throw new Error(`Fuente SQL no encontrada: ${dsError?.message || 'not found'}`);
+    // 1. Obtener y validar pertenencia de la fuente SQL y su config (proyección explícita sin SELECT *)
+    const dsRepo = new DataSourceRepository(supabase);
+    const { dataSource, sqlConfig } = await dsRepo.findSqlConfigForRagSource(sourceId, ragId);
 
     const userKeyConcepts = dataSource.concepts ? dataSource.concepts.split(',').map(c => c.trim()).filter(Boolean) : [];
-
-    const { data: sqlConfig, error: sqlErr } = await supabase
-        .from('sql_source_configs')
-        .select('*')
-        .eq('data_source_id', sourceId)
-        .single();
-    if (sqlErr || !sqlConfig) throw new Error(`Config SQL no encontrada: ${sqlErr?.message || 'not found'}`);
 
     // 2. Desencriptar credenciales
     const connectionString = decrypt(sqlConfig.connection_string_enc);
@@ -197,9 +187,8 @@ const ingestSource = async (ragId, sourceId, neo4jConfig, opts = {}) => {
         throw new Error('No hay tablas configuradas para ingestar');
     }
 
-    // 3. Validación SSRF
-    const host = extractHost(connectionString);
-    await validateHost(host);
+    // 3. Validación SSRF estricta (URL/DSN, sin sockets Unix, multi-host ni libpq peligrosos)
+    await SsrfValidator.defaultInstance.validateSqlConnectionAsync(connectionString);
 
     // 4. Actualizar estado a 'ingesting'
     await supabase
@@ -649,19 +638,13 @@ const ingestSourceViaOutbox = async (ragId, dataSourceId, deps = {}) => {
     const db = deps.supabaseClient || supabase;
     const { UnifiedIngestionPipeline } = require('./ingestion/UnifiedIngestionPipeline');
 
-    const { data: sqlConfig, error } = await db
-        .from('sql_source_configs')
-        .select('id, data_source_id, db_type, connection_string_enc, tables_to_ingest, column_mapping')
-        .eq('data_source_id', dataSourceId)
-        .single();
-
-    if (error || !sqlConfig) {
-        const err = new Error(`Configuración SQL no encontrada para data_source_id=${dataSourceId}`);
-        err.statusCode = 404;
-        throw err;
-    }
+    const dsRepo = new DataSourceRepository(db);
+    const { sqlConfig } = await dsRepo.findSqlConfigForRagSource(dataSourceId, ragId);
 
     const connectionString = decrypt(sqlConfig.connection_string_enc);
+    const validator = deps.ssrfValidator || SsrfValidator.defaultInstance;
+    await validator.validateSqlConnectionAsync(connectionString);
+
     const pipeline = deps.pipeline || new UnifiedIngestionPipeline({ ...deps, supabaseClient: db });
 
     return pipeline.executeIngestion({

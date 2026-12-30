@@ -80,10 +80,13 @@ export function Header({
           <div className="group flex items-center gap-3 border border-white/10 bg-white/[0.03] px-4 py-2.5 transition-colors focus-within:border-[var(--accent-cyan)]/60 focus-within:bg-[var(--accent-cyan)]/[0.03]">
             <Search className="h-4 w-4 text-white/40 transition-colors group-focus-within:text-[var(--accent-cyan)]" />
             <input
+              id="header-search"
+              name="search"
               type="text"
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={t("header.search")}
+              aria-label={t("header.search")}
               className="mono w-full bg-transparent text-[11px] uppercase tracking-wider text-[var(--accent-cyan)] placeholder:text-white/30 focus:outline-none"
             />
             <kbd className="mono hidden border border-white/10 bg-black px-1.5 py-0.5 text-[9px] text-white/40 md:block">
@@ -134,6 +137,9 @@ export function Header({
           <div className="flex items-center gap-1 border border-white/10 bg-black/40 p-0.5 md:hidden">
             <Shield className="ml-1 h-3.5 w-3.5 text-white/40" />
             <select
+              id="header-workspace-mode"
+              name="workspaceMode"
+              aria-label="Modo de espacio de trabajo"
               value={workspaceMode}
               onChange={(e) => onWorkspaceModeChange(e.target.value as WorkspaceMode)}
               className="mono bg-transparent text-[9px] font-bold uppercase tracking-wider text-[var(--accent-cyan)] py-1 pr-4 focus:outline-none cursor-pointer"
@@ -242,6 +248,7 @@ export function Header({
             </div>
             <button
               onClick={() => { if (requireAuth("guest.reason.newNode")) onNewNode(); }}
+              aria-label={t("header.newNodeFull")}
               className="btn-cyber flex h-9 items-center gap-2 px-3 text-[10px] uppercase tracking-wider"
               title={t("header.newNodeFull")}
             >
@@ -260,6 +267,7 @@ export function Header({
               <>
             <button
               onClick={onAvatarClick}
+              aria-label={t("header.viewProfile")}
               title={t("header.viewProfile")}
               className="group relative h-9 w-9 cursor-pointer overflow-hidden border border-[var(--accent-cyan)]/40 bg-black transition-all hover:border-[var(--accent-cyan)] hover:shadow-[0_0_12px_rgba(0,242,255,0.4)]"
             >
@@ -277,6 +285,7 @@ export function Header({
             </button>
             <button
               onClick={signOut}
+              aria-label={t("header.logout")}
               className="flex h-9 w-9 items-center justify-center border border-white/10 bg-white/[0.02] text-white/50 transition-all hover:border-[var(--accent-red)] hover:text-[var(--accent-red)]"
               title={t("header.logout")}
             >

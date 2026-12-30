@@ -358,6 +358,7 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
 
   /**
    * Persiste una orden recién creada en `paypal_payments` y en caché local.
+   * En producción es fail-closed (propaga errores de BD sin fallback en memoria).
    * @param {PayPalPaymentEntity|object} paymentRecord
    */
   async persistInitialOrder(paymentRecord) {
@@ -366,17 +367,24 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
         ? paymentRecord.toRecord()
         : { ...paymentRecord };
 
-    this.inMemoryPayments.set(row.paypal_order_id, { ...row });
+    const isProd = process.env.NODE_ENV === "production";
+    if (!isProd) {
+      this.inMemoryPayments.set(row.paypal_order_id, { ...row });
+    }
 
     try {
       const { error } = await this.supabase.from("paypal_payments").insert(row);
       if (error) throw error;
     } catch (err) {
+      if (isProd) {
+        throw err;
+      }
       this._logDbFallbackOnce("insert", err);
     }
   }
 
   async findPaymentEntity(orderId) {
+    const isProd = process.env.NODE_ENV === "production";
     let row = null;
     try {
       const { data, error } = await this.supabase
@@ -385,8 +393,11 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
         .eq("paypal_order_id", orderId)
         .maybeSingle();
       if (error) throw error;
-      row = data || this.inMemoryPayments.get(orderId) || null;
+      row = isProd ? (data || null) : (data || this.inMemoryPayments.get(orderId) || null);
     } catch (err) {
+      if (isProd) {
+        throw err;
+      }
       this._logDbFallbackOnce("select", err);
       row = this.inMemoryPayments.get(orderId) || null;
     }
@@ -407,8 +418,9 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
       const targetUserId = paymentEntity?.user_id || webhookResource?.custom_id || userId || null;
       const amount =
         Number(webhookResource?.amount?.value) || Number(paymentEntity?.amount) || 0;
+      const currency = String(webhookResource?.amount?.currency_code || "").toUpperCase();
 
-      if (!targetUserId || !isValidAmount(amount)) {
+      if (!targetUserId || !isValidAmount(amount) || currency !== "USD") {
         return { skip: true, reason: "INVALID_WEBHOOK_PAYLOAD" };
       }
 
@@ -469,6 +481,7 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
   }
 
   async claimOrder(orderId, { userId = null, amount = null, badgeType = null } = {}) {
+    const isProd = process.env.NODE_ENV === "production";
     const { data, error } = await this.supabase.rpc("atomic_claim_paypal_order", {
       p_order_id: orderId,
       p_user_id: userId,
@@ -480,14 +493,14 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
       return { ...data, viaRpc: true };
     }
 
-    if (error && !isRpcUnavailableError(error)) {
-      const err = new Error(`Error en RPC atomic_claim_paypal_order: ${error.message || error}`);
-      err.code = error.code || "PAYPAL_CLAIM_RPC_ERROR";
+    if (isProd || (error && !isRpcUnavailableError(error))) {
+      const err = new Error(`Error en RPC atomic_claim_paypal_order: ${error?.message || error || "respuesta inválida"}`);
+      err.code = error?.code || "PAYPAL_CLAIM_RPC_ERROR";
       err.statusCode = 500;
       throw err;
     }
 
-    // Fallback local cuando la RPC aún no está disponible/mockeada
+    // Fallback local (solo entornos no productivos) cuando la RPC aún no está disponible/mockeada
     const existing = await this.findPaymentEntity(orderId);
     if (existing && userId && existing.user_id && existing.user_id !== userId) {
       return {
@@ -572,13 +585,13 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
     }
 
     const currency = this.gateway.extractCapturedCurrency(capture);
-    if (currency && currency !== "USD") {
+    if (currency !== "USD") {
       return {
         rejected: true,
         releaseStatus: "FAILED",
         statusCode: 400,
         code: "PAYPAL_UNSUPPORTED_CURRENCY",
-        message: `Moneda no soportada en captura PayPal: ${currency}`,
+        message: `Moneda no soportada en captura PayPal: ${currency || "DESCONOCIDA"}`,
       };
     }
 
@@ -640,7 +653,7 @@ class PayPalPaymentProcessor extends AbstractPaymentProcessor {
     });
 
     if (error) {
-      if (isRpcUnavailableError(error)) {
+      if (process.env.NODE_ENV !== "production" && isRpcUnavailableError(error)) {
         return { settled: false, viaRpc: false, data: null };
       }
       const err = new Error(

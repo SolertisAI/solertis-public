@@ -11,6 +11,8 @@
 
 export const DEFAULT_EDGE_CHUNK_SIZE = 400;
 export const DEFAULT_EDGE_CHUNK_OVERLAP = 50;
+export const WORKER_IDLE_TTL_MS = 60_000;
+export const WORKER_REQUEST_TIMEOUT_MS = 60_000;
 
 export const EDGE_MODEL_MAPPING: Record<string, { hfModel: string; dimensions: number }> = {
   "edge-multilingual-e5-small": {
@@ -195,30 +197,36 @@ function extractVectorFromOutput(output: {
   throw new Error("[edgeAiEmbedder] Salida inválida del pipeline de feature-extraction.");
 }
 
+function canUseEdgeWorker(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof Worker !== "undefined" &&
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function" &&
+    !(typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent || ""))
+  );
+}
+
 /**
  * Ejecuta feature-extraction en un Web Worker dedicado si está disponible en el navegador.
- * Si `Worker` no está disponible (JSDOM / Vitest) o falla la carga en Worker,
- * hace fallback limpio al hilo principal con `@huggingface/transformers`.
+ * Si `useWorker` es `true` y el entorno soporta Worker, propaga el error del Worker
+ * en lugar de hacer fallback silencioso al hilo principal de la UI.
+ * El camino directo solo se usa cuando `useWorker === false` o no hay soporte de Worker (ej. JSDOM/Vitest).
  */
 async function embedTextsWithWorkerOrMain(
   texts: string[],
   hfModel: string,
   useWorker = true,
 ): Promise<number[][]> {
-  const canUseWorker =
-    useWorker &&
-    typeof window !== "undefined" &&
-    typeof Worker !== "undefined" &&
-    typeof Blob !== "undefined" &&
-    typeof URL !== "undefined" &&
-    typeof URL.createObjectURL === "function" &&
-    !(typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent || ""));
+  const canUseWorker = useWorker && canUseEdgeWorker();
 
   if (canUseWorker) {
     try {
       return await runEmbeddingWorker(texts, hfModel);
-    } catch {
-      // Fallback transparente al hilo principal si el worker blob falla (ej. entorno de test o CSP local)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`[edgeAiEmbedder] Error en Web Worker ONNX: ${message}`);
     }
   }
 
@@ -231,17 +239,22 @@ async function embedTextsWithWorkerOrMain(
   return vectors;
 }
 
-// ── Web Worker Singleton persistente (Fase 2) ────────────────────────────────
+// ── Web Worker Singleton persistente (Fase 2 + Sprint 3.4 lifecycle/timeout) ─
 // Un único worker por sesión (protocolo { id, type: 'preload' | 'embed', texts, hfModel }),
-// con cola de promesas por id y reinicio automático ante `onerror`. Evita recargar
-// ~90 MB de ONNX por cada lote/documento y la doble carga hilo-principal/worker.
+// con timeout por petición (60s), auto-terminación por inactividad (60s) para liberar
+// 150–300 MB de WASM y reinicio automático ante `onerror`.
 
 let singletonWorker: Worker | null = null;
 let singletonBlobUrl: string | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let workerSeq = 0;
 const pendingWorkerRequests = new Map<
   number,
-  { resolve: (value: unknown) => void; reject: (reason?: unknown) => void }
+  {
+    resolve: (value: unknown) => void;
+    reject: (reason?: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
 >();
 
 const EDGE_WORKER_SOURCE = `
@@ -273,7 +286,15 @@ const EDGE_WORKER_SOURCE = `
   };
 `;
 
+function clearWorkerIdleTimer() {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
 function terminateSingletonWorker() {
+  clearWorkerIdleTimer();
   if (singletonWorker) {
     singletonWorker.terminate();
     singletonWorker = null;
@@ -282,6 +303,32 @@ function terminateSingletonWorker() {
     URL.revokeObjectURL(singletonBlobUrl);
     singletonBlobUrl = null;
   }
+}
+
+function scheduleWorkerIdleRelease() {
+  clearWorkerIdleTimer();
+  if (!singletonWorker || pendingWorkerRequests.size > 0) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (pendingWorkerRequests.size === 0) {
+      releaseEdgeWorker("Edge AI Web Worker released after idle timeout");
+    }
+  }, WORKER_IDLE_TTL_MS);
+}
+
+/**
+ * Termina inmediatamente el Web Worker ONNX activo, cancela el timer de inactividad,
+ * rechaza cualquier petición en vuelo y resetea el estado singleton para liberar memoria WASM.
+ */
+export function releaseEdgeWorker(reason = "Edge AI Web Worker released"): void {
+  clearWorkerIdleTimer();
+  const failure = new Error(reason);
+  for (const [, pending] of pendingWorkerRequests) {
+    clearTimeout(pending.timer);
+    pending.reject(failure);
+  }
+  pendingWorkerRequests.clear();
+  terminateSingletonWorker();
 }
 
 function getEdgeWorker(): Worker {
@@ -294,27 +341,52 @@ function getEdgeWorker(): Worker {
     const { id, ok, vectors, error } = e.data || {};
     const pending = pendingWorkerRequests.get(id);
     if (!pending) return;
+    clearTimeout(pending.timer);
     pendingWorkerRequests.delete(id);
+    scheduleWorkerIdleRelease();
     if (ok) pending.resolve(vectors ?? true);
     else pending.reject(new Error(error || "Edge AI Web Worker failed"));
   };
 
   singletonWorker.onerror = (err) => {
-    const failure = new Error(err?.message || "Edge AI Web Worker error");
-    for (const [, p] of pendingWorkerRequests) p.reject(failure);
-    pendingWorkerRequests.clear();
-    terminateSingletonWorker();
+    releaseEdgeWorker(err?.message || "Edge AI Web Worker error");
   };
 
   return singletonWorker;
 }
 
-function requestFromWorker(type: "preload" | "embed", payload: { texts?: string[]; hfModel?: string }): Promise<number[][] | boolean> {
+function requestFromWorker(
+  type: "preload" | "embed",
+  payload: { texts?: string[]; hfModel?: string },
+): Promise<number[][] | boolean> {
   return new Promise((resolve, reject) => {
+    clearWorkerIdleTimer();
     const id = ++workerSeq;
-    const worker = getEdgeWorker();
-    pendingWorkerRequests.set(id, { resolve: resolve as (v: unknown) => void, reject });
-    worker.postMessage({ id, type, ...payload });
+    const timer = setTimeout(() => {
+      const pending = pendingWorkerRequests.get(id);
+      if (!pending) return;
+      pendingWorkerRequests.delete(id);
+      scheduleWorkerIdleRelease();
+      pending.reject(
+        new Error(`Edge AI Web Worker request timed out after ${WORKER_REQUEST_TIMEOUT_MS}ms`),
+      );
+    }, WORKER_REQUEST_TIMEOUT_MS);
+
+    pendingWorkerRequests.set(id, {
+      resolve: resolve as (v: unknown) => void,
+      reject,
+      timer,
+    });
+
+    try {
+      const worker = getEdgeWorker();
+      worker.postMessage({ id, type, ...payload });
+    } catch (err) {
+      clearTimeout(timer);
+      pendingWorkerRequests.delete(id);
+      scheduleWorkerIdleRelease();
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
 
@@ -333,18 +405,14 @@ export async function preloadEdgeModel(modelId?: string): Promise<{
   const { hfModel, dimensions } = resolveEdgeModel(modelId);
 
   // Fase 2: precargar exclusivamente en el Web Worker persistente cuando el navegador
-  // soporta Workers (evita cargar ~90 MB dos veces entre hilo principal y Worker).
-  const canUseWorker =
-    typeof window !== "undefined" &&
-    typeof Worker !== "undefined" &&
-    !(typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent || ""));
-
-  if (canUseWorker) {
+  // soporta Workers (evita cargar ~90 MB dos veces entre hilo principal y Worker y
+  // nunca hace fallback silencioso al hilo principal si el Worker falla).
+  if (canUseEdgeWorker()) {
     try {
       await requestFromWorker("preload", { hfModel });
       return { hfModel, dimensions, ready: true };
     } catch {
-      // Fallback al hilo principal solo si el Worker falló.
+      return { hfModel, dimensions, ready: false };
     }
   }
 

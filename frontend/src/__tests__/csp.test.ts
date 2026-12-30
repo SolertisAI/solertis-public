@@ -59,4 +59,9 @@ describe("Content-Security-Policy (next.config.ts)", () => {
     expect(scriptSrc).toContain("'wasm-unsafe-eval'");
     expect(workerSrc).toContain("blob:");
   });
+
+  it("allows HaveIBeenPwned k-anonymity range API for signup password checks (DT29)", async () => {
+    const connectSrc = directive(await getCspValue(), "connect-src");
+    expect(connectSrc).toContain("https://api.pwnedpasswords.com");
+  });
 });

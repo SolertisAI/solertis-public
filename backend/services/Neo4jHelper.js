@@ -9,9 +9,82 @@
 const neo4j = require('neo4j-driver');
 const crypto = require('crypto');
 const logger = require('../lib/logger');
+const SsrfValidator = require('./SsrfValidator');
+const { validateByodbNeo4jUriSync, validatePineconeHostSync } = require('./validationService');
 
 const DEFAULT_CONFIG = {
     disableLosslessIntegers: true
+};
+
+// ── Caché positiva de verificación DNS BYODB (60s TTL, max 200 entradas) ────
+const BYODB_VERIFY_CACHE_TTL_MS = 60 * 1000;
+const BYODB_VERIFY_CACHE_MAX_SIZE = 200;
+const byodbVerifyCache = new Map(); // hostname -> { expiresAt }
+
+/**
+ * Valida síncronamente la URI/host BYODB y ejecuta DNS real anti-SSRF con caché
+ * positiva acotada (60s, máx 200 entradas) cuando NODE_ENV !== 'test' o se pide
+ * explícitamente vía `opts.enforceDns` / `opts.ssrfValidator`.
+ *
+ * @param {object} neo4jConfig
+ * @param {object} [opts]
+ * @returns {Promise<boolean>}
+ */
+const verifyByodbEndpointAsync = async (neo4jConfig, opts = {}) => {
+    const communityUri = process.env.COMMUNITY_NEO4J_URI || '';
+    const isCommunity = neo4jConfig?.targetDb !== 'byodb'
+        && (neo4jConfig?.targetDb === 'render_community'
+            || (Boolean(communityUri) && neo4jConfig?.uri === communityUri));
+    if (isCommunity) return true;
+
+    let hostname = null;
+    const pineconeHost = opts.pineconeIndexHost || neo4jConfig?.pineconeIndexHost || neo4jConfig?.indexHost || null;
+
+    if (pineconeHost && (!neo4jConfig?.uri || opts.pineconeIndexHost)) {
+        const validated = validatePineconeHostSync(pineconeHost, opts);
+        hostname = validated.hostname;
+    } else if (neo4jConfig?.uri) {
+        const validated = validateByodbNeo4jUriSync(neo4jConfig.uri, opts);
+        hostname = validated.hostname;
+    } else {
+        return true;
+    }
+
+    const shouldCheckDns = process.env.NODE_ENV !== 'test'
+        || opts.enforceDns === true
+        || Boolean(opts.ssrfValidator);
+
+    if (!shouldCheckDns) return true;
+
+    const useCache = !opts.ssrfValidator;
+    const now = Date.now();
+    if (useCache) {
+        const cached = byodbVerifyCache.get(hostname);
+        if (cached && cached.expiresAt > now) {
+            // LRU refresh simple
+            byodbVerifyCache.delete(hostname);
+            byodbVerifyCache.set(hostname, cached);
+            return true;
+        }
+        if (cached) {
+            byodbVerifyCache.delete(hostname);
+        }
+    }
+
+    const validator = opts.ssrfValidator || SsrfValidator.defaultInstance;
+    await validator.validateHost(hostname);
+
+    if (useCache) {
+        if (byodbVerifyCache.size >= BYODB_VERIFY_CACHE_MAX_SIZE) {
+            const oldestKey = byodbVerifyCache.keys().next().value;
+            if (oldestKey !== undefined) {
+                byodbVerifyCache.delete(oldestKey);
+            }
+        }
+        byodbVerifyCache.set(hostname, { expiresAt: now + BYODB_VERIFY_CACHE_TTL_MS });
+    }
+
+    return true;
 };
 
 /**
@@ -55,6 +128,14 @@ function evictIdleDrivers() {
 }
 
 const getCachedDriver = (neo4jConfig) => {
+    const communityUri = process.env.COMMUNITY_NEO4J_URI || '';
+    const isCommunity = neo4jConfig?.targetDb !== 'byodb'
+        && (neo4jConfig?.targetDb === 'render_community'
+            || (Boolean(communityUri) && neo4jConfig?.uri === communityUri));
+    if (!isCommunity && neo4jConfig?.uri) {
+        validateByodbNeo4jUriSync(neo4jConfig.uri);
+    }
+
     const key = getDriverCacheKey(neo4jConfig.uri, neo4jConfig.user, neo4jConfig.password);
     let entry = driverCache.get(key);
     if (!entry) {
@@ -278,6 +359,7 @@ const getDbName = (uri) => {
  * @param {number} [delayMs=8000] Espera entre reintentos (ms)
  */
 const verifyConnection = async (neo4jConfig, retries = 8, delayMs = 8000) => {
+    await verifyByodbEndpointAsync(neo4jConfig);
     for (let attempt = 1; attempt <= retries; attempt++) {
         let conn = null;
         try {
@@ -327,6 +409,7 @@ const closeConnection = async ({ driver, session }) => {
  * @returns {Promise<object>} Resultado de session.run
  */
 const runQuery = async (neo4jConfig, cypher, params = {}) => {
+    await verifyByodbEndpointAsync(neo4jConfig);
     const { driver, session } = createConnection(neo4jConfig);
     try {
         return await session.run(cypher, params);
@@ -482,6 +565,7 @@ const runReadOnlyQuery = async (firstArg, secondArg, thirdArg = {}, fourthArg = 
     const effectiveTimeoutMs = Math.min(Math.max(100, Number(options.timeoutMs) || 10000), 10000);
     const safeCypher = enforceMaxLimit(cypher, effectiveLimit);
 
+    await verifyByodbEndpointAsync(neo4jConfig);
     const conn = createConnection(neo4jConfig, { defaultAccessMode: neo4j.session.READ });
     try {
         const queryParams = params.ragId !== undefined ? { ...params, ragId: params.ragId } : { ...params };
@@ -508,6 +592,7 @@ const runReadOnlyQuery = async (firstArg, secondArg, thirdArg = {}, fourthArg = 
  * @param {string} ragId     ID del RAG para etiquetar nodos
  */
 const bulkInsertKnowledge = async (neo4jConfig, payload, ragId) => {
+    await verifyByodbEndpointAsync(neo4jConfig);
     // Wake up instance if sleeping (with retries)
     await verifyConnection(neo4jConfig, 8, 8000);
 
@@ -673,6 +758,7 @@ const _doBulkInsert = async (neo4jConfig, payload, ragId) => {
  * @returns {Promise<Array<{ node: object, score: number }>>}
  */
 const vectorSearch = async (neo4jConfig, embedding, ragId, topK = 5, textQuery = '') => {
+    await verifyByodbEndpointAsync(neo4jConfig);
     const { driver, session } = createConnection(neo4jConfig);
     const dbName = neo4jConfig.database || getDbName(neo4jConfig.uri);
     // Fase 1.3: deadline compartido de 8s para todas las queries de esta búsqueda.
@@ -1381,6 +1467,7 @@ module.exports = {
     createConnection,
     closeConnection,
     verifyConnection,
+    verifyByodbEndpointAsync,
     runQuery,
     runReadOnlyQuery,
     assertReadOnlyCypher,

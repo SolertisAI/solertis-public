@@ -12,6 +12,7 @@
 
 const defaultValidationService = require('../validationService');
 const defaultWalletService = require('../WalletService');
+const { verifyByodbEndpointAsync: defaultVerifyByodbEndpointAsync } = require('../Neo4jHelper');
 const { ragInfrastructureFactory } = require('./RAGInfrastructureFactory');
 const { communityQuotaGuard: defaultCommunityQuotaGuard } = require('./CommunityQuotaAndHardCapGuard');
 
@@ -73,6 +74,7 @@ class SchemaValidationGuard extends BaseValidationGuard {
   constructor(deps = {}) {
     super();
     this.validationService = deps.validationService || defaultValidationService;
+    this.verifyByodbEndpointAsync = deps.verifyByodbEndpointAsync || defaultVerifyByodbEndpointAsync;
   }
 
   async handle(context) {
@@ -88,6 +90,13 @@ class SchemaValidationGuard extends BaseValidationGuard {
       };
     }
 
+    const storageTier = String(form.storageTier || form.storage_tier || 'byodb').trim().toLowerCase();
+    const verifyOpts = {
+      ...(context.enforceDns !== undefined ? { enforceDns: context.enforceDns } : {}),
+      ...(context.enforcePrivateIpCheck !== undefined ? { enforcePrivateIpCheck: context.enforcePrivateIpCheck } : {}),
+      ...(context.ssrfValidator ? { ssrfValidator: context.ssrfValidator } : {}),
+    };
+
     if (form.name) {
       const errors = this.validationService.validateCreateRagForm(form);
       if (errors.length > 0) {
@@ -99,6 +108,32 @@ class SchemaValidationGuard extends BaseValidationGuard {
           errors,
         };
       }
+
+      if (storageTier !== 'render_community') {
+        const dbEngine = String(form.dbEngine || 'Neo4j').trim().toLowerCase();
+        try {
+          if (dbEngine === 'pinecone' && form.pineconeIndexHost) {
+            await this.verifyByodbEndpointAsync(
+              { pineconeIndexHost: form.pineconeIndexHost, targetDb: 'byodb' },
+              { ...verifyOpts, pineconeIndexHost: form.pineconeIndexHost }
+            );
+          } else if (dbEngine !== 'pinecone' && form.neo4jUrl) {
+            await this.verifyByodbEndpointAsync(
+              { uri: form.neo4jUrl, targetDb: 'byodb' },
+              verifyOpts
+            );
+          }
+        } catch (err) {
+          return {
+            valid: false,
+            status: 400,
+            error: 'ValidationError',
+            message: err.message,
+            errors: [err.message],
+          };
+        }
+      }
+
       context.isWizardFormat = true;
     } else {
       const missingFields = LEGACY_REQUIRED_FIELDS.filter(
@@ -115,6 +150,36 @@ class SchemaValidationGuard extends BaseValidationGuard {
           isLegacyFormat: true,
         };
       }
+
+      if (storageTier !== 'render_community') {
+        const dbEngine = String(form.db_engine || form.dbEngine || 'Neo4j').trim().toLowerCase();
+        try {
+          if (form.neo4j_uri && dbEngine !== 'pinecone') {
+            this.validationService.validateByodbNeo4jUriSync(form.neo4j_uri, verifyOpts);
+            await this.verifyByodbEndpointAsync(
+              { uri: form.neo4j_uri, targetDb: 'byodb' },
+              verifyOpts
+            );
+          }
+          if (form.pinecone_index_host) {
+            this.validationService.validatePineconeHostSync(form.pinecone_index_host, verifyOpts);
+            await this.verifyByodbEndpointAsync(
+              { pineconeIndexHost: form.pinecone_index_host, targetDb: 'byodb' },
+              { ...verifyOpts, pineconeIndexHost: form.pinecone_index_host }
+            );
+          }
+        } catch (err) {
+          return {
+            valid: false,
+            status: 400,
+            error: 'ValidationError',
+            message: err.message,
+            errors: [err.message],
+            isLegacyFormat: true,
+          };
+        }
+      }
+
       context.isWizardFormat = false;
     }
 

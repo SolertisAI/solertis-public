@@ -62,6 +62,11 @@ Con **100 usuarios activos simultáneamente** generando **40 – 90 RPS** en `so
 - **`actionRateLimiter` (CU06):** **20 acciones/min por IP** (clave `ratelimit:action:<ip>`).
 - **`adminRateLimiter` (CU17/CU18/CU19):** Prefijo dedicado `prefix: 'admin'` (`ratelimit:admin:<ip>`).
 - **`edgeBatchRateLimiter` (CU02):** `max: 400` lotes por ventana para cargas Edge AI (`POST /api/rags/:id/ingest/edge-chunks`).
+- **Caché de Dashboard Admin (Fase 4 Final):** clave **`admin:dashboard:v1:*`** (TTL **`60s`** + `Singleflight` + invalidación inmediata desde `control_AuditarFinanzasYTesoreria` en `updateTreasury`, `createExpense`, `deleteExpense`, `createAsset`, `deleteAsset`, `runCostEtl` e `importCsv`), respaldada por la RPC única `get_admin_dashboard_snapshot`.
+
+### Aislamiento de Secretos y Estado Solo-RAM (Fase 4 Final — `D17`–`D22`)
+- **CERO escrituras Redis de campos `*_enc`:** `backend/lib/inferenceContextCache.js` almacena `(ragConfig, ragNode)` para `/v1` y `/mcp` exclusivamente en RAM local de proceso (`BoundedLruMap`, máx. `200`, TTL `30s`, sin cacheo de `null`).
+- **Micro-caché JWT `<= 30s` solo en RAM:** reside únicamente en proceso Node (`maxSize: 2000`, nunca en Redis), exige `exp` numérico futuro, soporta revocación inmediata por token/usuario y **excluye estrictamente a `AdminAuthProxy`** (siempre GoTrue live + AAL2).
 
 ### Veredicto de Capacidad (Realidad Actual)
 - **Cuello de botella #2 (`Plan_Contingencia_Alta_Demanda.md:22`):** Aunque Upstash soporta fácilmente 180–405 cmds/s en latencia/RAM (`Eviction: ON`), la **cuota gratuita de 500,000 comandos/mes se agota en ~15 a 30 minutos** bajo un pico sostenido de 100 usuarios activos a la vez.

@@ -23,6 +23,36 @@ const { sanitizeRagNode } = require('./RagSanitizer');
 const { encryptedToolHeadersDecorator } = require('./rag/EncryptedToolHeadersDecorator');
 const { User, RagNode, RagConfig, Tool, Skill } = require('../domain/DomainEntities');
 const catalogReadCacheProxy = require('../proxies/CatalogReadCacheProxy');
+const { invalidateInferenceContext } = require('../lib/inferenceContextCache');
+const { validateByodbNeo4jUriSync, validatePineconeHostSync } = require('./validationService');
+const { verifyByodbEndpointAsync } = require('./Neo4jHelper');
+
+/**
+ * Defensa en profundidad: valida endpoints BYODB (Neo4j y Pinecone) de forma
+ * síncrona + asíncrona (DNS SSRF) antes de persistir el agregado RAG.
+ */
+const assertByodbEndpointsSafe = async (ragNodePayload = {}, ragConfigPayload = {}) => {
+    const storageTier = String(
+        ragNodePayload?.storage_tier ||
+        ragConfigPayload?.storage_tier ||
+        ragConfigPayload?.advanced?.storageTier ||
+        'byodb'
+    ).trim().toLowerCase();
+
+    if (storageTier === 'render_community') return;
+
+    if (ragConfigPayload?.neo4j_uri) {
+        validateByodbNeo4jUriSync(ragConfigPayload.neo4j_uri);
+        await verifyByodbEndpointAsync({ uri: ragConfigPayload.neo4j_uri, targetDb: 'byodb' });
+    }
+    if (ragConfigPayload?.pinecone_index_host) {
+        validatePineconeHostSync(ragConfigPayload.pinecone_index_host);
+        await verifyByodbEndpointAsync(
+            { pineconeIndexHost: ragConfigPayload.pinecone_index_host, targetDb: 'byodb' },
+            { pineconeIndexHost: ragConfigPayload.pinecone_index_host }
+        );
+    }
+};
 
 // ─── Shared ownership check (delegated to RagNodeRepository) ─────────────────
 const ragNodeRepository = require('../repositories/RagNodeRepository');
@@ -105,6 +135,7 @@ const createRagAggregate = async (aggregate, creator_id, deps = {}) => {
         creator_id,
     };
     const ragConfigPayload = { ...(aggregate.ragConfig || aggregate.configData || {}) };
+    await assertByodbEndpointsSafe(ragNodePayload, ragConfigPayload);
     const toolsPayload = Array.isArray(aggregate.tools) ? aggregate.tools : [];
     const skillsPayload = Array.isArray(aggregate.skills) ? aggregate.skills : [];
     const dataSourcesPayload = Array.isArray(aggregate.dataSources) ? aggregate.dataSources : [];
@@ -193,6 +224,7 @@ const createRagAggregate = async (aggregate, creator_id, deps = {}) => {
  * @private
  */
 const _createRagLegacy = async (ragData, configData, creator_id, db = supabase) => {
+    await assertByodbEndpointsSafe(ragData, configData);
     // 1. Crear el nodo principal a través de la entidad RagNode
     const ragNode = await RagNode.create({
         creator_id,
@@ -598,6 +630,7 @@ const deleteRag = async (ragId, userId) => {
 
     const { error: deleteError } = await supabase.from('rag_nodes').delete().eq('id', ragId);
     if (deleteError) throw deleteError;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -609,6 +642,7 @@ const updateStatus = async (ragId, userId, status) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ status }).eq('id', ragId);
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -620,6 +654,7 @@ const updateTopK = async (ragId, userId, topK) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ top_k: topK }).eq('id', ragId);
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -631,6 +666,7 @@ const updateAbout = async (ragId, userId, longDescription) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ long_description: longDescription }).eq('id', ragId);
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -642,6 +678,7 @@ const updateStructuredDescription = async (ragId, userId, structuredData) => {
     await verifyOwnership(ragId, userId);
     const { error } = await supabase.from('rag_nodes').update({ structured_description: structuredData }).eq('id', ragId);
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -660,6 +697,7 @@ const updateVisibility = async (ragId, userId, visibility) => {
 
     const { error } = await supabase.from('rag_nodes').update({ visibility }).eq('id', ragId);
     if (error) throw error;
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
     return true;
 };
@@ -701,6 +739,7 @@ const updateBenchmarks = async (ragId, userId, testCasesRaw) => {
     }
 
     await supabase.from('rag_nodes').update({ accuracy: null, recall: null }).eq('id', ragId);
+    invalidateInferenceContext(ragId);
     await catalogReadCacheProxy.invalidateCatalog();
 
     return { message: 'Benchmark actualizado exitosamente. Las evaluaciones previas han sido invalidadas.' };

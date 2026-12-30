@@ -1,9 +1,191 @@
 'use strict';
 
+const crypto = require('crypto');
+const { BoundedLruMap } = require('./boundedLruMap');
+
 /**
  * Nombre canónico de la cookie de sesión HttpOnly (DT10).
  */
 const SESSION_COOKIE_NAME = 'solertis_session';
+
+const JWT_CACHE_MAX_SIZE = 2000;
+const MAX_JWT_CACHE_TTL_MS = 30_000;
+
+// Micro-caché en RAM local de proceso para verificación JWT (nunca en Redis, nunca AdminAuthProxy)
+const jwtAuthCache = new BoundedLruMap({ maxSize: JWT_CACHE_MAX_SIZE, ttlMs: MAX_JWT_CACHE_TTL_MS });
+// Índice secundario userId -> Set<tokenHash> para invalidación O(tokens_del_usuario) en borrado GDPR
+const userTokensIndex = new Map();
+// Índice inverso tokenHash -> userId para limpieza exacta al invalidar o evictar
+const tokenUserIndex = new Map();
+
+function hashJwtToken(token) {
+    return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
+function detachJwtHashFromIndexes(tokenHash, explicitUserId = null) {
+    const uid = explicitUserId != null ? String(explicitUserId) : tokenUserIndex.get(tokenHash);
+    tokenUserIndex.delete(tokenHash);
+    if (!uid) return;
+    const set = userTokensIndex.get(uid);
+    if (!set) return;
+    set.delete(tokenHash);
+    if (set.size === 0) {
+        userTokensIndex.delete(uid);
+    }
+}
+
+function pruneEvictedIndexEntries(now = Date.now()) {
+    jwtAuthCache.pruneExpired(now);
+    for (const tokenHash of Array.from(tokenUserIndex.keys())) {
+        if (!jwtAuthCache._map.has(tokenHash)) {
+            detachJwtHashFromIndexes(tokenHash);
+        }
+    }
+}
+
+function getJwtCacheTtlMs() {
+    const raw = process.env.JWT_AUTH_CACHE_TTL_MS;
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+        return process.env.NODE_ENV === 'test' ? 0 : MAX_JWT_CACHE_TTL_MS;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+        return 0;
+    }
+    return Math.min(Math.floor(parsed), MAX_JWT_CACHE_TTL_MS);
+}
+
+function extractJwtExpMs(token) {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts[1]) return null;
+    try {
+        const json = Buffer.from(parts[1], 'base64url').toString('utf8');
+        const payload = JSON.parse(json);
+        if (!payload || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+            return null;
+        }
+        return payload.exp * 1000;
+    } catch (_) {
+        return null;
+    }
+}
+
+/**
+ * Verifica un JWT con micro-caché en RAM acotada (`<= 30s`).
+ * Exige claim `exp` numérico futuro y limita el TTL a `min(configuredTtlMs, expMs - now)`.
+ *
+ * @param {string} token
+ * @param {(token: string) => Promise<{ data?: { user?: object|null }, error?: any }>} verifierFn
+ * @returns {Promise<{ data?: { user?: object|null }, error?: any }>}
+ */
+async function getVerifiedUserWithCache(token, verifierFn) {
+    if (typeof verifierFn !== 'function') {
+        throw new Error('getVerifiedUserWithCache requiere una función verifierFn');
+    }
+    if (!token || typeof token !== 'string') {
+        return verifierFn(token);
+    }
+
+    const configuredTtlMs = getJwtCacheTtlMs();
+    if (configuredTtlMs <= 0) {
+        return verifierFn(token);
+    }
+
+    const now = Date.now();
+    const expMs = extractJwtExpMs(token);
+    if (expMs === null || expMs <= now) {
+        return verifierFn(token);
+    }
+
+    const tokenHash = hashJwtToken(token);
+    const cached = jwtAuthCache.get(tokenHash);
+    if (cached && cached.user && cached.expMs > now) {
+        return { data: { user: cached.user }, error: null };
+    }
+    if (cached) {
+        jwtAuthCache.delete(tokenHash);
+        detachJwtHashFromIndexes(tokenHash);
+    }
+
+    const result = await verifierFn(token);
+    const user = result?.data?.user;
+    if (!result?.error && user && user.id) {
+        const writeNow = Date.now();
+        const effectiveTtlMs = Math.min(configuredTtlMs, expMs - writeNow);
+        if (effectiveTtlMs > 0) {
+            // Limpiar índice de la entrada más antigua antes de una posible evicción LRU
+            if (!jwtAuthCache._map.has(tokenHash) && jwtAuthCache._map.size >= jwtAuthCache.maxSize) {
+                pruneEvictedIndexEntries(writeNow);
+                while (jwtAuthCache._map.size >= jwtAuthCache.maxSize) {
+                    const oldestHash = jwtAuthCache._map.keys().next().value;
+                    if (oldestHash === undefined) break;
+                    jwtAuthCache.delete(oldestHash);
+                    detachJwtHashFromIndexes(oldestHash);
+                }
+            }
+
+            const uid = String(user.id);
+            jwtAuthCache.set(tokenHash, { user, expMs }, effectiveTtlMs);
+            detachJwtHashFromIndexes(tokenHash);
+            tokenUserIndex.set(tokenHash, uid);
+            let userSet = userTokensIndex.get(uid);
+            if (!userSet) {
+                userSet = new Set();
+                userTokensIndex.set(uid, userSet);
+            }
+            userSet.add(tokenHash);
+        }
+    }
+
+    return result;
+}
+
+/**
+ * Invalida un JWT específico de la micro-caché local (ej. logout).
+ * @param {string|null|undefined} token
+ * @returns {boolean}
+ */
+function invalidateJwtToken(token) {
+    if (!token || typeof token !== 'string') return false;
+    const tokenHash = hashJwtToken(token);
+    const existed = jwtAuthCache.delete(tokenHash);
+    detachJwtHashFromIndexes(tokenHash);
+    return existed;
+}
+
+/**
+ * Invalida todos los JWT cacheados de un usuario (ej. borrado GDPR).
+ * @param {string|null|undefined} userId
+ * @returns {number}
+ */
+function invalidateJwtUser(userId) {
+    if (!userId) return 0;
+    const uid = String(userId);
+    const userSet = userTokensIndex.get(uid);
+    if (!userSet || userSet.size === 0) {
+        userTokensIndex.delete(uid);
+        return 0;
+    }
+    let count = 0;
+    for (const tokenHash of Array.from(userSet)) {
+        if (jwtAuthCache.delete(tokenHash)) {
+            count += 1;
+        }
+        tokenUserIndex.delete(tokenHash);
+    }
+    userTokensIndex.delete(uid);
+    return count;
+}
+
+/**
+ * Limpia completamente la micro-caché JWT y sus índices secundarios.
+ */
+function clearJwtAuthCache() {
+    jwtAuthCache.clear();
+    userTokensIndex.clear();
+    tokenUserIndex.clear();
+}
 
 /**
  * Parsea un string de header `Cookie` (`k1=v1; k2=v2`) en un objeto plano seguro.
@@ -139,4 +321,9 @@ module.exports = {
     extractSessionCookieToken,
     extractJwtToken,
     extractApiKey,
+    getJwtCacheTtlMs,
+    getVerifiedUserWithCache,
+    invalidateJwtToken,
+    invalidateJwtUser,
+    clearJwtAuthCache,
 };

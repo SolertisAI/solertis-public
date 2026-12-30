@@ -319,36 +319,97 @@ class McpNodeRepository extends BaseRepository {
   }
 
   /**
-   * Actualiza un `mcp_usage_log` tras invocación externa exitosa.
+   * Actualiza un `mcp_usage_log` tras invocación externa exitosa usando la RPC atómica
+   * `atomic_complete_mcp_usage` (escrow MCP de 2 fases).
+   *
+   * @param {string} usageLogId
+   * @param {object} details
+   * @returns {Promise<{ settled: boolean, currentStatus: string|null }>}
    */
-  async updateUsageLogSuccess(usageLogId, {
-    outputJson,
-    durationMs,
-    inputJson,
-    platformFeeCents = 0,
-    creatorEarningsCents = 0,
-  }) {
-    if (!usageLogId) return;
-
-    const payload = {
-      output_json: outputJson,
-      duration_ms: durationMs,
-      status: 'success',
-      platform_fee_cents: platformFeeCents,
-      creator_earnings_cents: creatorEarningsCents,
-    };
-    if (inputJson !== undefined) {
-      payload.input_json = inputJson;
+  async updateUsageLogSuccess(usageLogId, details = {}) {
+    if (!usageLogId) {
+      return { settled: false, currentStatus: null };
     }
 
-    const { error } = await this.supabase
-      .from('mcp_usage_log')
-      .update(payload)
-      .eq('id', usageLogId);
+    const {
+      outputJson,
+      durationMs,
+      inputJson = null,
+      platformFeeCents = null,
+      creatorEarningsCents = null,
+    } = details;
+
+    const rpcRes = await this.supabase.rpc('atomic_complete_mcp_usage', {
+      p_usage_log_id: usageLogId,
+      p_output_json: outputJson ?? null,
+      p_duration_ms: durationMs ?? null,
+      p_input_json: inputJson === undefined ? null : inputJson,
+      p_platform_fee_cents: platformFeeCents === undefined ? null : platformFeeCents,
+      p_creator_earnings_cents: creatorEarningsCents === undefined ? null : creatorEarningsCents,
+    });
+
+    const data = rpcRes?.data;
+    const error = rpcRes?.error;
 
     if (error) {
-      logger.warn({ err: error, usageLogId }, '[McpNodeRepository] Error actualizando mcp_usage_log (success)');
+      logger.warn({ err: error, usageLogId }, '[McpNodeRepository] Error ejecutando atomic_complete_mcp_usage');
+      return { settled: false, currentStatus: null };
     }
+
+    return {
+      settled: Boolean(data?.settled),
+      currentStatus: data?.current_status || null,
+    };
+  }
+
+  /**
+   * Obtiene holds `pending` en `mcp_usage_log` cuyo `expires_at` ya expiró.
+   *
+   * @param {number} [limit=100]
+   * @returns {Promise<object[]>}
+   */
+  async findExpiredPendingUsageLogs(limit = 100) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await this.supabase
+      .from('mcp_usage_log')
+      .select('id, mcp_node_id, caller_user_id, charge_cents, expires_at')
+      .eq('status', 'pending')
+      .lt('expires_at', nowIso)
+      .order('expires_at', { ascending: true })
+      .limit(safeLimit);
+
+    if (error) {
+      logger.error({ err: error }, '[McpNodeRepository] Error consultando mcp_usage_log pending expirados');
+      throw error;
+    }
+
+    return data || [];
+  }
+
+  /**
+   * Reembolsa atómicamente un hold de `mcp_usage_log` invocando `atomic_mcp_refund`.
+   *
+   * @param {string} usageLogId
+   * @param {string} reason
+   * @returns {Promise<{ refunded: boolean }>}
+   */
+  async refundUsageLogAtomic(usageLogId, reason) {
+    if (!usageLogId) return { refunded: false };
+
+    const rpcRes = await this.supabase.rpc('atomic_mcp_refund', {
+      p_usage_log_id: usageLogId,
+      p_error_message: String(reason || 'Hold MCP expirado').slice(0, 1000),
+    });
+
+    const error = rpcRes?.error || null;
+    if (error) {
+      logger.error({ err: error, usageLogId }, '[McpNodeRepository] Error ejecutando atomic_mcp_refund');
+      throw error;
+    }
+
+    return { refunded: true };
   }
 
   /**

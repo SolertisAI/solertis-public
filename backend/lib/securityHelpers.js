@@ -10,7 +10,7 @@
  */
 
 const supabase = require('./supabase');
-const { extractJwtToken } = require('./authHelpers');
+const { extractJwtToken, getVerifiedUserWithCache } = require('./authHelpers');
 
 /**
  * Sanitiza un término de búsqueda antes de interpolarlo en filtros `.or(...)`
@@ -44,14 +44,17 @@ function escapePostgrestFilter(rawQuery, maxLength = 200) {
  * @returns {Promise<string|null>}
  */
 async function extractOptionalUserId(req) {
-    const existingId = req?.user?.sub || req?.user?.id;
+    const existingId = req?.user?.id || req?.user?.sub;
     if (existingId) return existingId;
 
     try {
         const token = extractJwtToken(req);
         if (!token || !supabase?.auth?.getUser) return null;
 
-        const { data, error } = await supabase.auth.getUser(token);
+        const { data, error } = await getVerifiedUserWithCache(
+            token,
+            (t) => supabase.auth.getUser(t)
+        );
         if (error || !data?.user?.id) return null;
         return data.user.id;
     } catch (_) {

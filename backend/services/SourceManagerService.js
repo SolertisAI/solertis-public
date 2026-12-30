@@ -15,6 +15,7 @@ const ragNodeRepository = require('../repositories/RagNodeRepository');
 const dataSourceRepository = require('../repositories/DataSourceRepository');
 const { ingestionInfrastructureFactory } = require('./ingestion/IngestionInfrastructureFactory');
 const catalogReadCacheProxy = require('../proxies/CatalogReadCacheProxy');
+const SsrfValidator = require('./SsrfValidator');
 const verifyOwnership = (ragId, userId) => ragNodeRepository.verifyOwnership(ragId, userId);
 
 /**
@@ -61,6 +62,22 @@ const addSource = async (ragId, userId, sourceData) => {
 
     const sourceType = sourceData.type || 'static_file';
 
+    // Validar fuente SQL (campos obligatorios + SSRF) ANTES de insertar en data_sources
+    // para evitar filas huérfanas si falla la validación.
+    if (sourceType === 'sql_db') {
+        if (!sourceData.connectionString) {
+            const error = new Error('connectionString es requerido para fuentes sql_db');
+            error.statusCode = 400;
+            throw error;
+        }
+        if (!Array.isArray(sourceData.tablesToIngest) || sourceData.tablesToIngest.length === 0) {
+            const error = new Error('tablesToIngest es requerido y debe ser un array no vacío para fuentes sql_db');
+            error.statusCode = 400;
+            throw error;
+        }
+        await SsrfValidator.defaultInstance.validateSqlConnectionAsync(sourceData.connectionString);
+    }
+
     const { data: newSource, error: insertError } = await supabase
         .from('data_sources')
         .insert({
@@ -77,19 +94,8 @@ const addSource = async (ragId, userId, sourceData) => {
 
     if (insertError) throw insertError;
 
-    // Fuente SQL: validar y guardar credenciales encriptadas
+    // Fuente SQL: guardar credenciales encriptadas (ya validadas arriba)
     if (sourceType === 'sql_db') {
-        if (!sourceData.connectionString) {
-            const error = new Error('connectionString es requerido para fuentes sql_db');
-            error.statusCode = 400;
-            throw error;
-        }
-        if (!Array.isArray(sourceData.tablesToIngest) || sourceData.tablesToIngest.length === 0) {
-            const error = new Error('tablesToIngest es requerido y debe ser un array no vacío para fuentes sql_db');
-            error.statusCode = 400;
-            throw error;
-        }
-
         const encryptedConnString = encrypt(sourceData.connectionString);
         const { data: sqlConfig, error: sqlConfigErr } = await supabase
             .from('sql_source_configs')

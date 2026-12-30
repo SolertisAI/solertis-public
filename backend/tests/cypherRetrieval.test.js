@@ -126,7 +126,7 @@ describe('Cypher Generator Service (CypherGeneratorService.js)', () => {
                     }
                 }
             ];
-            Neo4jHelper.runQuery.mockResolvedValue({ records: mockRecords });
+            Neo4jHelper.runReadOnlyQuery.mockResolvedValue(mockRecords);
 
             const credentials = { uri: 'neo4j://localhost' };
             const modelConfig = { provider: 'gemini', model: 'gemini-2.5-flash', apiKey: 'key-123' };
@@ -140,7 +140,7 @@ describe('Cypher Generator Service (CypherGeneratorService.js)', () => {
             );
 
             expect(LLMHelper.deepseekChat).toHaveBeenCalled();
-            expect(Neo4jHelper.runQuery).toHaveBeenCalledWith(
+            expect(Neo4jHelper.runReadOnlyQuery).toHaveBeenCalledWith(
                 credentials,
                 'MATCH (d:Dato {rag_id: $ragId}) RETURN d.content AS content',
                 { ragId: 'rag-uuid' }

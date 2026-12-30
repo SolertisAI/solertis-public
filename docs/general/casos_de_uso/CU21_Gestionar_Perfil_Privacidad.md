@@ -28,8 +28,8 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 | **Precondiciones** | 1. Sesión JWT válida verificada vía cookie `solertis_session` (`HttpOnly`) o cabecera `Authorization: Bearer <JWT>`.<br>2. Para subida de avatar: archivo binario `<= 2 MB` con firma real JPEG, PNG o WebP.<br>3. Para Derecho al Olvido: el usuario no debe tener retenciones activas en `escrow_holds` (`activeEscrowCount === 0`). |
 
 ### Flujo Principal
-1. **Sincronización de Cookie de Sesión (`DT10`)**: `ProfilePrivacyUI` invoca `POST /api/auth/session` (o `DELETE /api/auth/session` al cerrar sesión) para emitir/limpiar la cookie `solertis_session` (`HttpOnly; Secure; SameSite=Lax; Domain=.solertis.dev`).
-2. **Actualización Segura de Perfil**: `control_GestionarPerfilYPrivacidadGDPR.actualizarPerfilSeguro()` descarta mutaciones directas de `email`, valida `preferred_role` como preferencia cosmética (`consumidor | contribuidor | tecnico`), persiste vía `UserRepository.updateProfileSafe()` y registra `USER_PROFILE_UPDATED` en `audit_logs`.
+1. **Sincronización de Cookie de Sesión (`DT10`) y purga de almacenamiento cliente (`D04`)**: `ProfilePrivacyUI` invoca `POST /api/auth/session` (o `DELETE /api/auth/session` al cerrar sesión) para emitir/limpiar la cookie `solertis_session` (`HttpOnly; Secure; SameSite=Lax; Domain=.solertis.dev`). En el frontend, `AuthContext.tsx` (`purgeClientStorageOnSignOut`) barre automáticamente todas las claves `solertis.create_*` y `solertis_consumer_*` de `localStorage` y `sessionStorage` al ejecutar `signOut()` y en `onAuthStateChange` ante `SIGNED_OUT`, pérdida de sesión o cambio de usuario autenticado.
+2. **Actualización Segura de Perfil**: `control_GestionarPerfilYPrivacidadGDPR.actualizarPerfilSeguro()` descarta mutaciones directas de `email` y excluye `avatar_url` de `ALLOWED_PROFILE_FIELDS` en `PATCH /api/auth/me` (solo gestionable mediante `POST`/`DELETE /api/auth/me/avatar` tras pasar la cadena de validación de `AvatarService`), valida `website` vía `validateSafeWebsiteUrl()` (`http:`/`https:` case-insensitive, máx. 2048 chars, sin `username`/`password`, normalización `""`/whitespace → `null` y rechazo `400 INVALID_WEBSITE_URL`), valida `preferred_role` como preferencia cosmética (`consumidor | contribuidor | tecnico`), persiste vía `UserRepository.updateProfileSafe()` y registra `USER_PROFILE_UPDATED` en `audit_logs`.
 3. **Subida de Avatar Validada**: `services/user/AvatarService.js` ejecuta la cadena `FileSizeGuard` → `MagicBytesGuard` → `ImageSanitizer` (elimina EXIF y re-codifica), purga avatares previos en `SupabaseStorageBoundary`, sube el nuevo objeto, actualiza `users.avatar_url` y audita `USER_AVATAR_UPDATED`. *(Nota: la fachada raíz legacy `services/AvatarService.js`, `AuthService.js` y `UserService.js` fueron retiradas en L2.)*
 4. **Exportación y Derecho al Olvido GDPR**: `AuditedPrivacyOperationDecorator` envuelve `ExportUserDataOperation` (recopila perfil, claves y retenciones) o `DeleteAccountGdprCommand`: verifica `EscrowHold` activos, asienta cierre contable en `Transaction` si `credits > 0`, revoca todas las `ConsumerApiKey`, purga avatares en Storage, anonimiza `User` atómicamente (`avatar_url = null`, `anonymized_at = now()`), elimina la cuenta en `SupabaseAuthBoundary` y registra `USER_DATA_ANONYMIZED` en `audit_logs`.
 
@@ -37,15 +37,26 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 
 | Código HTTP | Condición | Comportamiento |
 | :--- | :--- | :--- |
-| **`400 Bad Request`** | Avatar supera 2 MB, falla firma binaria (*magic bytes*) o campos de perfil inválidos (`INVALID_AVATAR`). | `IAvatarValidationHandler` / controlador rechaza la solicitud antes de tocar Storage o BD. |
-| **`401 Unauthorized`** | Cookie `solertis_session` o token Bearer ausente, inválido o expirado. | `authorize()` (`middleware/authorize.js`) deniega el acceso. |
+| **`400 Bad Request`** | Sintaxis JWT inválida en `POST /api/auth/session`, avatar supera 2 MB, falla firma binaria (*magic bytes*) o estructura de imagen truncada PNG/JPEG/WebP (`INVALID_IMAGE_STRUCTURE`), `website` inválido (`INVALID_WEBSITE_URL`) o campos de perfil inválidos (`INVALID_AVATAR`). | `IAvatarValidationHandler` / controlador rechaza la solicitud antes de tocar Storage o BD. |
+| **`401 Unauthorized`** | Cookie `solertis_session` o token Bearer ausente, inválido o expirado; o `supabase.auth.getUser(accessToken)` falla en `POST /api/auth/session` (`INVALID_SESSION_TOKEN`). | `authorize()` (`middleware/authorize.js`) / `SessionCookieController` deniega el acceso. |
+| **`403 Forbidden`** | Mutación autenticada por cookie sin `Origin`/`Referer` permitido (`CSRF_ORIGIN_DENIED`). | `csrfOriginGuard` bloquea la petición cross-origin antes de alcanzar el controlador (`D05`). |
 | **`409 Conflict`** | El usuario solicita Derecho al Olvido teniendo retenciones activas en `escrow_holds` (`ACTIVE_ESCROW_HOLDS_EXIST`). | `DeleteAccountGdprCommand` bloquea el borrado y registra `GDPR_ERASURE_BLOCKED_ESCROW` en `audit_logs`. |
 | **`429 Too Many Requests`** | Superación de `authRateLimiter` (100 req / 15 min por IP con prefijo `"auth"`). | `rateLimiter` responde `429` sin afectar cuotas de otros planos (chat, ingesta, catálogo). |
 
 ### Postcondiciones y Reglas de Negocio
 - **Inmutabilidad Self-Service de `email`**: El correo solo se modifica a través de flujos verificados de Supabase Auth; `preferred_role` es únicamente preferencia visual de UX.
+- **Defensa XSS en Perfil y Frontend**: `avatar_url` está excluido de `ALLOWED_PROFILE_FIELDS` en `PATCH /api/auth/me` (solo modificable vía `POST`/`DELETE /api/auth/me/avatar` tras la cadena de `AvatarService`), y `website` exige `validateSafeWebsiteUrl()` (`http:`/`https:` case-insensitive, máx. 2048 chars, sin `username`/`password`, `""`/whitespace → `null`). En el frontend, `ContactChipsList.tsx` aplica `getSafeHttpUrl`, oculta valores `website` inválidos legados, resguarda `email`, aplica `encodeURIComponent` en `socials.*` y añade `rel="noopener noreferrer"`; `early-adopter/page.tsx` reemplaza ambos `dangerouslySetInnerHTML` por `renderTextWithStrong`.
 - **Cierre Contable y Revocación Integral**: Ninguna cuenta anonimizada conserva JWT vivo en Supabase Auth, API keys activas (`consumer_api_keys`) ni archivos huérfanos en Storage.
 - **Auditoría Inmutable**: Toda operación de perfil, avatar o GDPR genera traza *append-only* en `public.audit_logs`.
+- **Validación de Sesión, CSRF Origin Guard y Estructura de Imágenes (Fase 3, `D05`/`D08`, 2026-12-30):**
+  - `POST /api/auth/session` valida sintaxis JWT (`400`) y autenticidad vía `supabase.auth.getUser(accessToken)` (`401 INVALID_SESSION_TOKEN`), y acota `Max-Age` de la cookie `solertis_session` al rango **`[60s, 86400s]`**.
+  - `csrfOriginGuard` protege mutaciones autenticadas por cookie devolviendo **`403 CSRF_ORIGIN_DENIED`** ante orígenes no permitidos (eximiendo peticiones explícitas con `Authorization: Bearer` / `X-API-Key` y `/api/paypal/webhook`).
+  - `AvatarService` valida la integridad estructural de PNG (límites `IHDR`/`IEND`), JPEG (`SOI`/`EOI`) y WebP (`RIFF...WEBP`), rechazando archivos truncados con **`400 INVALID_IMAGE_STRUCTURE`**.
+- **Purga automática de almacenamiento cliente (Fase 1, `D04`)**: `AuthContext.tsx` (`purgeClientStorageOnSignOut`) elimina todas las claves `solertis.create_*` y `solertis_consumer_*` tanto de `localStorage` como de `sessionStorage` en `signOut()` y en `onAuthStateChange` ante `SIGNED_OUT`, pérdida de sesión o cambio de usuario autenticado.
+- **Protección de contraseñas en registro (mitigación [DT29](../Deudas_Tecnicas.md))**: `AuthPage.tsx` y `frontend/src/lib/passwordSecurity.ts` aplican en registro (`!isLogin`, sin bloquear logins existentes) política mínima de `>= 8` caracteres con al menos 1 letra y 1 dígito, más verificación **k-anonymity SHA-1** en cliente contra HaveIBeenPwned Pwned Passwords API v3 (`https://api.pwnedpasswords.com/range/<prefix5>`, cabecera `Add-Padding: true`, fail-open con timeout `2.5s`, mensaje localizado en `es`, `en`, `pt`, `zh` y `connect-src` en `frontend/next.config.ts`). El *enforcement* server-side en GoTrue (`auth_leaked_password_protection`) queda agendado en `DT29` por límite del plan Supabase Free hasta migrar a **Supabase Pro** (`DT21`).
+- **Endpoint Ligero de Perfil y Micro-caché JWT `<= 30s` con Revocación Inmediata (Fase 4 Final, `D17`/`D21`, 2026-12-30):**
+  - **`GET /api/users/:username/rags` (`D17`):** nuevo endpoint ligero y *privacy-safe* (`UserController.getUserRags` → `RagNodeRepository.findByCreatorId`, proyectando solo `RAG_DASHBOARD_PUBLIC_CONFIG_FIELDS` + `RagSanitizer`): retorna **únicamente RAGs públicos** a visitantes anónimos o terceros, e incluye RAGs privados sanitizados **solo** cuando `viewerUserId === profileUser.id`. Consumido por `frontend/src/app/profile/[username]/page.tsx` vía `userService.getUserRags(username)`, eliminando la carga completa de `/api/rags/dashboard`.
+  - **Micro-caché JWT `<= 30s` (`D21`):** implementado en `backend/lib/authHelpers.js` (`BoundedLruMap`, `maxSize: 2000`, `JWT_AUTH_CACHE_TTL_MS`, tope `30s`) y cableado en `middleware/authorize.js` y `lib/securityHelpers.js` (`getVerifiedUserWithCache`). Exige claim `exp` numérico futuro (`min(configuredTtlMs, expMs - now)`) y mantiene índice secundario `userId -> Set<tokenHash>` (`userTokensIndex` + índice inverso `tokenUserIndex` con limpieza en evicción LRU): revocación inmediata por token en `DELETE /api/auth/session` (`invalidateJwtToken(extractJwtToken(req))` en `backend/index.js`) y revocación inmediata multi-token por usuario en `DeleteAccountGdprCommand` (`invalidateJwtUser(userId)`). **`AdminAuthProxy` queda estrictamente excluido** (siempre GoTrue + `aal2` en vivo).
 
 ---
 
@@ -53,11 +64,12 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 
 | Endpoint | Auth & Rate Limit | Entrada Clave | Respuestas HTTP Esperadas |
 | :--- | :--- | :--- | :--- |
-| **`POST /api/auth/session`** / **`DELETE /api/auth/session`** | `authRateLimiter` (100 req / 15 min) | `{ access_token, expires_in }` (en `POST`) | `200 OK` (set/clear cookie `HttpOnly` `solertis_session`) |
-| **`PATCH /api/auth/me`** | JWT (`solertis_session` / Bearer) · `authRateLimiter` | `{ headline, bio, skills, preferred_role, contributor_mode }` | `200 OK` `{ data: updatedProfileDTO }` · `400` · `401` |
+| **`POST /api/auth/session`** / **`DELETE /api/auth/session`** | `authRateLimiter` (100 req / 15 min) · `csrfOriginGuard` | `{ access_token, expires_in }` (en `POST`; `Max-Age` acotado `[60s, 86400s]`) | `200 OK` (set/clear cookie `HttpOnly` `solertis_session`) · `400` (sintaxis JWT) · `401 INVALID_SESSION_TOKEN` · `403 CSRF_ORIGIN_DENIED` |
+| **`PATCH /api/auth/me`** | JWT (`solertis_session` / Bearer) · `authRateLimiter` | `{ headline, bio, skills, website, preferred_role, contributor_mode }` (excluye `email` y `avatar_url`) | `200 OK` `{ data: updatedProfileDTO }` · `400 INVALID_WEBSITE_URL` · `401` |
 | **`POST /api/auth/me/avatar`** / **`DELETE /api/auth/me/avatar`** | JWT · `authRateLimiter` | `multipart/form-data` (`file <= 2 MB` JPEG/PNG/WebP) | `200 OK` `{ data: { avatarUrl } }` · `400 INVALID_AVATAR` · `401` |
 | **`GET /api/users/me/reporting`** / **`PATCH /api/users/me/reporting`** | JWT · `authRateLimiter` | Preferencias de reporte del usuario autenticado | `200 OK` · `401` |
 | **`GET /api/users/:username`** | Público (solo lectura) | Perfil público por username | `200 OK` · `404` |
+| **`GET /api/users/:username/rags`** | Público / Sesión opcional (`viewerUserId`) | RAGs del perfil (`RAG_DASHBOARD_PUBLIC_CONFIG_FIELDS` + `RagSanitizer`); privados sanitizados solo si `viewerUserId === profileUser.id` (`D17`) | `200 OK` `{ data[] }` · `404` |
 | **`GET /api/users/me/export`** | JWT · `authRateLimiter` | Sin body | `200 OK` (paquete JSON portátil GDPR) · `401` |
 | **`DELETE /api/users/me`** | JWT · `authRateLimiter` | `{ confirmToken }` | `200 OK` `{ receipt: gdprReceipt }` · `401` · `409 ACTIVE_ESCROW_HOLDS_EXIST` |
 
@@ -420,6 +432,7 @@ classDiagram
         <<boundary>>
         +syncAuthSession(accessToken, expiresIn)
         +clearAuthSession()
+        +purgeClientStorageOnSignOut()
         +onAuthStateChange(event, session)
     }
 
@@ -529,6 +542,7 @@ sequenceDiagram
         else DELETE /api/auth/session (logout)
             UI->>SessCtrl: clearSessionCookie()
             SessCtrl-->>UI: 200 OK + Set-Cookie: solertis_session= (Max-Age=0)
+            Note over UI: Fase 1 (D04): AuthContext.tsx (purgeClientStorageOnSignOut) barre claves solertis.create_* y solertis_consumer_* en localStorage y sessionStorage (signOut, SIGNED_OUT, pérdida de sesión o cambio de usuario)
         end
     end
 
@@ -542,7 +556,7 @@ sequenceDiagram
         MW->>AuthB: verifyJwt(bearerToken)
         AuthB-->>MW: jwtClaims { sub: userId }
         MW->>Ctrl: actualizarPerfilSeguro(userId, updates, ipAddress)
-        Note right of Ctrl: Descarta "email" (solo vía Supabase Auth)<br/>Valida preferred_role ∈ [consumidor, contribuidor, tecnico]
+        Note right of Ctrl: Descarta "email" (solo vía Supabase Auth)<br/>Excluye "avatar_url" de ALLOWED_PROFILE_FIELDS<br/>Valida website con validateSafeWebsiteUrl()<br/>Valida preferred_role ∈ [consumidor, contribuidor, tecnico]
         Ctrl->>UserRepo: updateProfileSafe(userId, allowedFields)
         UserRepo->>UserEnt: updateProfile(userId, allowedFields)
         UserEnt->>DB: updateUserRow(userId, allowedFields)
@@ -724,7 +738,7 @@ sequenceDiagram
 
 | Transacción / Operación | Cerramiento (*Locking*) | Aislamiento (ANSI SQL) | Consistencia | Durabilidad | Atomicidad |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Sesión por cookie `HttpOnly` y rate limit** (`POST/DELETE /api/auth/session`, `ipPreLimiter`, `authRateLimiter`) | **Sin bloqueo BD** (script Lua atómico en Redis `ratelimit:auth:<ip>` y verificación JWT stateless) | N/A (HTTP cookie / Redis / memoria) | **Eventual (Eventual)** en contadores de tráfico / **Fuerte (Strong)** en emisión/limpieza de cookie `solertis_session` | **En Memoria (No Durability)** | Emisión/limpieza atómica de cookie `HttpOnly; Secure; SameSite=Lax` tras `verifyJwt` y conteo atómico en Redis con fallback en memoria (`MAX_MEMORY_ENTRIES = 10000`) |
+| **Sesión por cookie `HttpOnly`, micro-caché JWT y rate limit** (`POST/DELETE /api/auth/session`, `ipPreLimiter`, `authRateLimiter`) | **Sin bloqueo BD** (script Lua atómico en Redis `ratelimit:auth:<ip>` y micro-caché JWT RAM `<= 30s` en `authHelpers.js`, `maxSize: 2000`, `userId -> Set<tokenHash>`) | N/A (HTTP cookie / Redis / memoria) | **Eventual (Eventual)** en contadores de tráfico / **Fuerte (Strong)** en emisión/limpieza de cookie `solertis_session` y revocación inmediata (`invalidateJwtToken` / `invalidateJwtUser`, `D21`) | **En Memoria (No Durability)** | Emisión/limpieza atómica de cookie `HttpOnly; Secure; SameSite=Lax` tras `verifyJwt` (revocando al instante el hash en `DELETE /api/auth/session`) y conteo atómico en Redis con fallback en memoria (`MAX_MEMORY_ENTRIES = 10000`) |
 | **Actualización de perfil, consentimiento y avatar** (`PATCH /api/auth/me`, `POST/DELETE /api/auth/me/avatar`) | Nivel de **fila** (PK `users.id` en `UserRepository`) | **Read Committed** (default PostgreSQL) | **Fuerte (Strong)** | **Síncrona / Estricta (Strict)** | `UserRepository` actualiza fila en `users` (perfil/consentimiento/`avatar_url`) + registro *append-only* en `audit_logs`; compensación sobre Storage si falla la persistencia en BD |
 | **Exportación portátil GDPR** (`GET /api/users/me/export`) | Sin bloqueo exclusivo (lectura snapshot consistente por sentencia en `users`, `consumer_api_keys`, `escrow_holds`) | **Read Committed** (default PostgreSQL) | **Fuerte (Strong)** | **Síncrona / Estricta (Strict)** | Lectura consolidada vía `UserRepository` + inserción *append-only* de `USER_DATA_EXPORTED` en `audit_logs` |
 | **Derecho al Olvido GDPR** (`DELETE /api/users/me` — `DeleteAccountGdprCommand`) | Nivel de **fila** (`FOR UPDATE` / bloqueo de fila sobre `users`, verificación previa de `escrow_holds` activos y revocación en `consumer_api_keys`) | **Read Committed** (default PostgreSQL) | **Fuerte (Strong)** | **Síncrona / Estricta (Strict)** | `UserRepository.anonymizeProfile` (`anonymizeUserAtomic`) anonimiza `users`, revoca `consumer_api_keys`, asienta cierre *append-only* en `transactions` (si `credits > 0`), registra `USER_DATA_ANONYMIZED` en `audit_logs` y ejecuta purga en Storage + `SupabaseAuthBoundary.deleteAuthUser` |
@@ -757,7 +771,7 @@ sequenceDiagram
 
 | Componente | Especificación / Recurso | Función en CU21 |
 | :--- | :--- | :--- |
-| **Frontend Web** | [02_Vercel_Edge_CDN](../Recursos_hardware/02_Vercel_Edge_CDN.md) (Next.js 16) | Sirve `ProfilePrivacyUI` y envía peticiones con `credentials: "include"` usando cookie `solertis_session`. |
-| **Backend API** | [03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md) (Node.js 22) | Ejecuta `control_GestionarPerfilYPrivacidadGDPR`, validación de *magic bytes* / sanitización EXIF y `authRateLimiter`. |
+| **Frontend Web** | [02_Vercel_Edge_CDN](../Recursos_hardware/02_Vercel_Edge_CDN.md) (Next.js 16) | Sirve `ProfilePrivacyUI`, envía peticiones con `credentials: "include"` usando cookie `solertis_session`, consume `userService.getUserRags(username)` en `app/profile/[username]/page.tsx` (sin cargar `/api/rags/dashboard`, `D17`) y ejecuta `purgeClientStorageOnSignOut` (`AuthContext.tsx`, `D04`) sobre `localStorage`/`sessionStorage`. |
+| **Backend API** | [03_Render_Backend_API_Workers](../Recursos_hardware/03_Render_Backend_API_Workers.md) (Node.js 22) | Ejecuta `control_GestionarPerfilYPrivacidadGDPR`, `GET /api/users/:username/rags` (`RagNodeRepository.findByCreatorId`, `D17`), micro-caché JWT `<= 30s` con `exp` numérico futuro y revocación inmediata por token/usuario (`authHelpers.js`, `authorize.js`, `securityHelpers.js`; `AdminAuthProxy` excluido, `D21`), validación de *magic bytes* / sanitización EXIF y `authRateLimiter`. |
 | **Caché & Rate Limiting** | [05_Upstash_Redis](../Recursos_hardware/05_Upstash_Redis.md) | Mantiene contadores `ratelimit:auth:<ip>` (100 req / 15 min) con fallback acotado en memoria (`MAX_MEMORY_ENTRIES = 10000`). |
 | **Base de Datos, Auth & Storage** | [06_Supabase_Cloud](../Recursos_hardware/06_Supabase_Cloud.md) | Verifica JWTs y elimina identidades (`auth.admin.deleteUser`), aloja avatares y persiste tablas de identidad/auditoría. |

@@ -194,7 +194,7 @@ class ApiKeyRepository extends BaseRepository {
     const { error: updErr } = await updateQuery;
     this._throwIfError(updErr, `revokeKey.update(${keyId})`);
 
-    const hashToInvalidate = existing.api_key_hash || (existing.api_key ? sha256(existing.api_key) : null);
+    const hashToInvalidate = existing.api_key_hash || null;
     await this.invalidateCache(hashToInvalidate);
 
     return {
@@ -232,7 +232,7 @@ class ApiKeyRepository extends BaseRepository {
       .eq('user_id', userId);
 
     this._throwIfError(delErr, `deleteKeyById.delete(${keyId})`);
-    await this.invalidateCache(existing.api_key_hash || (existing.api_key ? sha256(existing.api_key) : null));
+    await this.invalidateCache(existing.api_key_hash || null);
     return true;
   }
 
@@ -259,7 +259,7 @@ class ApiKeyRepository extends BaseRepository {
 
   /**
    * Busca una API key por su valor raw usando caché distribuida Redis y descifrado.
-   * Mantiene lookup dual (hash -> fallback legacy plano) durante la fase Expand.
+   * Lookup canónico por `api_key_hash` (la columna plana `api_key` fue eliminada en fase Contract).
    */
   async findByApiKey(rawApiKey) {
     const { CONSUMER_API_KEY_WITH_CREDENTIALS } = require('../lib/queryHelpers');
@@ -269,7 +269,6 @@ class ApiKeyRepository extends BaseRepository {
     const cached = await redisCache.get(cacheKey);
     if (cached) return cached;
 
-    // 1. Lookup canónico por hash
     const { data, error } = await this.supabase
       .from(this.table)
       .select(CONSUMER_API_KEY_WITH_CREDENTIALS)
@@ -279,19 +278,6 @@ class ApiKeyRepository extends BaseRepository {
     let row = data;
     if (error && (error.code === 'PGRST116' || error.code === 'PGRST117')) row = null;
     else this._throwIfError(error, `findByApiKey(${rawApiKey.slice(0, 8)}...)`);
-
-    // 2. Fallback legacy (Expand): keys planas previas a la migración
-    if (!row) {
-      const legacy = await this.supabase
-        .from(this.table)
-        .select(CONSUMER_API_KEY_WITH_CREDENTIALS)
-        .eq('api_key', rawApiKey)
-        .maybeSingle();
-
-      if (legacy.error && (legacy.error.code === 'PGRST116' || legacy.error.code === 'PGRST117')) row = null;
-      else this._throwIfError(legacy.error, `findByApiKey.legacy(${rawApiKey.slice(0, 8)}...)`);
-      row = legacy.data;
-    }
 
     if (!row) return null;
     if (row.status && row.status !== 'active') return null;
@@ -361,7 +347,7 @@ class ApiKeyRepository extends BaseRepository {
 
     // Invalidar cada hash en RedisCache para impedir reutilización de claves en caché
     for (const key of activeKeys) {
-      const hashToInvalidate = key.api_key_hash || (key.api_key ? sha256(key.api_key) : null);
+      const hashToInvalidate = key.api_key_hash || null;
       if (hashToInvalidate) {
         await this.invalidateCache(hashToInvalidate);
       }

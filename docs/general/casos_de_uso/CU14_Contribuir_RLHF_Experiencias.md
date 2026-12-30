@@ -27,7 +27,7 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 | **Precondiciones** | 1. El usuario debe estar autenticado con Bearer JWT válido.<br>2. El nodo `rag_nodes` y su configuración `rag_configs` deben existir.<br>3. Si existe campaña activa vinculada, el contribuidor no debe superar la cuota anti-gaming (< 5 contribuciones pendientes en los últimos 15 minutos). |
 
 ### Flujo Principal
-1. **Recepción y filtrado (Chain of Responsibility)**: `Middleware.requireAuth` autentica al usuario y delega en `control_ContribuirRLHFExperiencias.ejecutarContribucion()`. `AntiGamingRateFilter` valida la cuota de pendientes (< 5 en 15 min) y `ContentSanitizerFilter` extrae y sanea el texto plano.
+1. **Recepción y filtrado (Chain of Responsibility)**: `Middleware.requireAuth` (`authorize.js`) autentica al usuario y sella `req.user`; `RagContributionController` resuelve la identidad con precedencia estricta `req.user?.id || req.user?.sub` (`D01`, evitando IDOR vía `user_metadata.sub`) y delega en `control_ContribuirRLHFExperiencias.ejecutarContribucion()`. `AntiGamingRateFilter` valida la cuota de pendientes (< 5 en 15 min) y `ContentSanitizerFilter` extrae y sanea el texto plano.
 2. **Persistencia inicial (State) y cola R4**: Se crea `Contribution` en estado `pending` (`PendingContributionState`), se otorga la insignia `FIRST_CONTRIBUTION` y `JobQueueService.enqueue('ingest-contribution', zeroSecretsPayload)` inserta el job sin credenciales en `job_queue`, despertando al scheduler (`wake()` ~0 ms).
 3. **Resolución de contexto e ingesta en worker**: `BackgroundWorker` reclama el job y `RagExecutionContext.load(ragId)` resuelve credenciales multi-tenant (`Neo4jTenantRouter`) y especificación de embeddings (`EmbeddingConfigResolver`). `IngestionPipelineService` vectoriza con `priority='ingest'` y fusiona los conceptos en `Neo4jGraphDB`.
 4. **Evaluación RAGAS ($\Delta Q$)**: `RagasEvaluationService.evaluateAndPersist()` vectoriza las preguntas del benchmark con `role='query'` y `priority='cron'` en `LLMHelper`, recupera contexto (timeout `8000 ms`) y evalúa métricas con `LLMJudgeAPI` para calcular `deltaQ` (con umbral `EPSILON_DELTA_Q = 0.02`).
@@ -46,6 +46,7 @@ En este documento se presenta la arquitectura vigente implementada para el **Cas
 - **R4 Zero-Secrets en `job_queue`**: El payload encolado jamás incluye contraseñas de Neo4j ni API keys; el worker las resuelve en runtime mediante `RagExecutionContext.load(ragId)`.
 - **Protección contra $\Delta Q$ falso**: Ante saturación de la cola ONNX o estado `CRITICAL` en `SystemHealthGovernor`, el job se difiere/reintenta sin aprobar la contribución con `deltaQ = 0`.
 - **Anti-gaming y saneamiento**: Máximo 4 contribuciones pendientes por usuario y campaña en ventana de 15 minutos; insignias y puntos escrow solo se liquidan tras evaluación válida.
+- **Precedencia de identidad anti-IDOR (Fase 1, `D01`)**: `RagContributionController` estandariza la lectura del sujeto autenticado a `req.user?.id || req.user?.sub` sobre `req.user` sellado por `authorize.js`, eliminando cualquier riesgo de IDOR vía `user_metadata.sub`.
 
 ---
 
@@ -479,6 +480,7 @@ sequenceDiagram
     else Sesión válida
         MW->>DB: getUser(token)
         DB-->>MW: user
+        Note over MW,Ctrl: Fase 1 (D01): RagContributionController usa req.user?.id || req.user?.sub sobre req.user sellado por authorize.js (anti-IDOR frente a user_metadata.sub)
         MW->>Ctrl: ejecutarContribucion(ragId, taskData, userId)
     end
     Ctrl->>CampEnt: getActiveByRag(ragId)

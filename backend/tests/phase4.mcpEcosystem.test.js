@@ -556,7 +556,7 @@ describe('Phase 4B — CU09: Invocar Herramienta MCP', () => {
     const mockRepo = {
       findByIdForInvocation: jest.fn().mockResolvedValue(freeNode),
       createFreeUsageLog: jest.fn().mockResolvedValue('free-log-1'),
-      updateUsageLogSuccess: jest.fn().mockResolvedValue(undefined),
+      updateUsageLogSuccess: jest.fn().mockResolvedValue({ settled: true, currentStatus: 'success' }),
       incrementMetricsAtomic: jest.fn().mockResolvedValue({ atomic: true }),
       markUsageLogFailed: jest.fn().mockResolvedValue(undefined),
     };
@@ -596,7 +596,7 @@ describe('Phase 4B — CU09: Invocar Herramienta MCP', () => {
     };
     const mockRepo = {
       findByIdForInvocation: jest.fn().mockResolvedValue(paidNode),
-      updateUsageLogSuccess: jest.fn().mockResolvedValue(undefined),
+      updateUsageLogSuccess: jest.fn().mockResolvedValue({ settled: true, currentStatus: 'success' }),
       incrementMetricsAtomic: jest.fn().mockResolvedValue({ atomic: true }),
     };
     const mockBadgeService = {
@@ -641,6 +641,49 @@ describe('Phase 4B — CU09: Invocar Herramienta MCP', () => {
       }),
       'mcp-payout:paid-log-99'
     );
+  });
+
+  it('invocación de pago: si atomic_complete_mcp_usage retorna settled:false, omite el payout al creador', async () => {
+    const paidNode = makeNode({ price_per_call_cents: 100 });
+    const mockSupabase = {
+      rpc: jest
+        .fn()
+        .mockResolvedValueOnce({ data: 'paid-log-expired', error: null }) // atomic_direct_mcp_charge
+        .mockResolvedValueOnce({ data: { settled: false, current_status: 'refunded' }, error: null }) // atomic_complete_mcp_usage
+        .mockResolvedValueOnce({ data: null, error: null }), // atomic_increment_mcp_metrics
+    };
+    const mockRepo = new McpNodeRepository({ supabaseClient: mockSupabase });
+    jest.spyOn(mockRepo, 'findByIdForInvocation').mockResolvedValue(paidNode);
+    const mockBadgeService = {
+      resolveFeeBreakdown: jest.fn().mockResolvedValue({
+        consumerChargeCents: 100,
+        platformFeeCents: 10,
+        creatorEarningsCents: 90,
+      }),
+    };
+    const mockJobQueue = { enqueue: jest.fn() };
+    const ssrfProxy = makeSafeSsrfProxy(
+      jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ forecast: 'late' }) })
+    );
+
+    const ctrl = new ControlInvocarHerramientaMCP({
+      mcpNodeRepository: mockRepo,
+      ssrfProxy,
+      supabaseClient: mockSupabase,
+      badgeService: mockBadgeService,
+      jobQueueService: mockJobQueue,
+      logger: silentLogger,
+    });
+
+    await ctrl.invocarDirecto('mcp-uuid-1', 'consumer-1', { city: 'Lima' });
+
+    expect(mockSupabase.rpc).toHaveBeenCalledWith('atomic_complete_mcp_usage', expect.objectContaining({
+      p_usage_log_id: 'paid-log-expired',
+      p_output_json: { forecast: 'late' },
+      p_platform_fee_cents: 10,
+      p_creator_earnings_cents: 90,
+    }));
+    expect(mockJobQueue.enqueue).not.toHaveBeenCalled();
   });
 
   it('fallo externo en invocación de pago dispara atomic_mcp_refund y retorna 502', async () => {

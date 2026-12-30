@@ -5,30 +5,29 @@ const RagConfigRepository = require('../repositories/RagConfigRepository');
 const RagNodeRepository = require('../repositories/RagNodeRepository');
 const { ragSlug } = require('../lib/queryHelpers');
 const { extractApiKey } = require('../lib/authHelpers');
+const { BoundedLruMap } = require('../lib/boundedLruMap');
+const { getOrLoadInferenceContext } = require('../lib/inferenceContextCache');
 const logger = require('../lib/logger');
 
 const DEFAULT_RPM = 60;
 const LAST_USED_THROTTLE_MS = 60 * 1000;
+const FALLBACK_CACHE_MAX_SIZE = 1000;
+const LAST_TOUCH_MAX_SIZE = 1000;
 
 /**
  * Fallback en memoria cuando `../lib/redisCache` no está disponible
  * (sin timers/setInterval para evitar open handles en Jest).
  */
 const createInMemoryCacheFallback = () => {
-  const store = new Map();
-  const windows = new Map();
+  const store = new BoundedLruMap({ maxSize: FALLBACK_CACHE_MAX_SIZE });
+  const windows = new BoundedLruMap({ maxSize: FALLBACK_CACHE_MAX_SIZE, ttlMs: 60 * 1000 });
   return {
     async get(key) {
-      const entry = store.get(key);
-      if (!entry) return null;
-      if (entry.expiresAt && entry.expiresAt <= Date.now()) {
-        store.delete(key);
-        return null;
-      }
-      return entry.value;
+      const value = store.get(key);
+      return value === undefined ? null : value;
     },
     async setEx(key, ttlSeconds, value) {
-      store.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+      store.set(key, value, ttlSeconds * 1000);
     },
     async del(key) {
       store.delete(key);
@@ -39,7 +38,7 @@ const createInMemoryCacheFallback = () => {
       const windowMs = windowSeconds * 1000;
       const entry = windows.get(key);
       if (!entry || entry.resetAt <= now) {
-        windows.set(key, { count: 1, resetAt: now + windowMs });
+        windows.set(key, { count: 1, resetAt: now + windowMs }, windowMs);
         return 1;
       }
       entry.count += 1;
@@ -85,9 +84,21 @@ const createOpenRagKeyAuth = (deps = {}) => {
   const apiKeyRepo = deps.apiKeyRepository || ApiKeyRepository;
   const ragConfigRepo = deps.ragConfigRepository || RagConfigRepository;
   const ragNodeRepo = deps.ragNodeRepository || RagNodeRepository;
+  const hasCustomRepos = Boolean(deps.ragConfigRepository || deps.ragNodeRepository);
   const requiredScopeDefault = deps.requiredScope !== undefined ? deps.requiredScope : 'openai';
   const lastUsedThrottleMs = deps.lastUsedThrottleMs ?? LAST_USED_THROTTLE_MS;
-  const lastTouchMap = new Map();
+  const lastTouchMap = new BoundedLruMap({ maxSize: LAST_TOUCH_MAX_SIZE, ttlMs: lastUsedThrottleMs });
+
+  const loadInferenceCtx = async (targetRagId) => {
+    const loader = async () => {
+      const [ragConfig, ragNode] = await Promise.all([
+        typeof ragConfigRepo.findByRagId === 'function' ? ragConfigRepo.findByRagId(targetRagId) : null,
+        typeof ragNodeRepo.findByIdForInference === 'function' ? ragNodeRepo.findByIdForInference(targetRagId) : null,
+      ]);
+      return { ragConfig: ragConfig || null, ragNode: ragNode || null };
+    };
+    return hasCustomRepos ? loader() : getOrLoadInferenceContext(targetRagId, loader);
+  };
 
   return async (req, res, next) => {
     try {
@@ -178,16 +189,16 @@ const createOpenRagKeyAuth = (deps = {}) => {
         apiKey: keyRecord.provider_api_key || '',
       };
 
-      // 6. Adjuntar req.ragNode y req.ragConfig en paralelo (elimina N+1 downstream)
-      if (keyRecord.rag_id) {
-        const [ragConfig, ragNode] = await Promise.all([
-          ragConfigRepo.findByRagId(keyRecord.rag_id),
-          ragNodeRepo.findByIdForInference(keyRecord.rag_id),
-        ]);
+      // 6. Adjuntar req.ragNode y req.ragConfig en paralelo (caché RAM local; elimina N+1 downstream)
+      const targetRagId = keyRecord.rag_id || req.params?.ragId || null;
+      if (targetRagId) {
+        const ctx = await loadInferenceCtx(targetRagId);
+        const ragConfig = ctx?.ragConfig || null;
+        const ragNode = ctx?.ragNode || null;
         const advanced = ragConfig?.advanced || {};
 
-        req.ragConfig = ragConfig || null;
-        req.ragNode = ragNode || null;
+        req.ragConfig = ragConfig;
+        req.ragNode = ragNode;
         req.ragSlug = ragSlug(ragNode?.title);
         req.ragCreatorId = ragNode?.creator_id || null;
 

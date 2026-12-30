@@ -285,10 +285,13 @@ export default function DocumentationPage() {
             <div className="relative max-w-xs w-full hidden md:block">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
               <input
+                id="docs-search"
+                name="docsSearch"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t("docs.search")}
+                aria-label={t("docs.search")}
                 data-clarity-label="input-docs-search"
                 className="mono w-full rounded-lg border border-white/10 bg-black/50 py-1.5 pl-9 pr-4 text-xs text-white outline-none placeholder:text-white/30 focus:border-[#00f2ff]"
               />
@@ -310,6 +313,8 @@ export default function DocumentationPage() {
                   <div key={group.id} className="border-b border-white/5 pb-3">
                     {/* BOTÓN DESPLEGABLE DE TÍTULO DE CATEGORÍA */}
                     <button
+                      type="button"
+                      aria-expanded={isOpen}
                       onClick={() => toggleCategory(group.id)}
                       data-clarity-label={`docs-toggle-cat-${group.id}`}
                       className="flex w-full items-center justify-between py-2 px-2.5 rounded-lg hover:bg-white/5 transition-all text-left group"

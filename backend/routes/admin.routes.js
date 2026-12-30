@@ -11,9 +11,11 @@ const { AdminAuthProxy } = require('../proxies/AdminAuthProxy');
 //   - Autenticación pura Bearer JWT + admin_roles + MFA AAL2 (Fase 7).
 const READ_ROLES = ['SUPER_ADMIN', 'FINANCE', 'AUDITOR'];
 const WRITE_ROLES = ['SUPER_ADMIN', 'FINANCE'];
+const SUPER_ADMIN_ROLES = ['SUPER_ADMIN'];
 
 const requireAdminRead = AdminAuthProxy.requireAdminRole(READ_ROLES);
 const requireAdminWrite = AdminAuthProxy.requireAdminRole(WRITE_ROLES);
+const requireSuperAdmin = AdminAuthProxy.requireAdminRole(SUPER_ADMIN_ROLES);
 
 // ── Auth verification ──
 router.post('/auth/verify', requireAdminRead, AdminController.verifyAuth);
@@ -93,5 +95,9 @@ router.post('/utility/recompute', requireAdminWrite, AdminController.recomputeUt
 router.get('/watchdog', requireAdminRead, AdminController.getWatchdogStatus);
 router.post('/watchdog/override', requireAdminWrite, AdminController.overrideWatchdogState);
 router.post('/watchdog/test-alert', requireAdminWrite, AdminController.sendWatchdogTestAlert);
+
+// ── Inspección y Replay de Colas Fallidas / Dead-Letter (solo SUPER_ADMIN) ──
+router.get('/queues/failed', requireSuperAdmin, AdminController.getFailedQueues);
+router.post('/queues/:queue/:id/replay', requireSuperAdmin, AdminController.replayFailedQueueItem);
 
 module.exports = router;

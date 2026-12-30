@@ -81,6 +81,169 @@ class FileSizeGuard extends IAvatarValidationHandler {
   }
 }
 
+const MAX_DIMENSION = 16384;
+const WEBP_CHUNK_TYPES = new Set(["VP8 ", "VP8L", "VP8X"]);
+
+/**
+ * Valida la estructura mínima de un archivo PNG:
+ *   - Al menos 33 bytes (firma 8 + chunk IHDR 25).
+ *   - Primer chunk `IHDR` de 13 bytes con dimensiones válidas en `[1, 16384]`.
+ *   - Presencia de un chunk `IEND` de longitud 0 dentro de los límites del buffer.
+ *
+ * @param {Buffer} buffer
+ * @returns {boolean}
+ */
+function isValidPngStructure(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 33) {
+    return false;
+  }
+
+  // Firma PNG de 8 bytes
+  if (
+    buffer[0] !== 0x89 ||
+    buffer[1] !== 0x50 ||
+    buffer[2] !== 0x4e ||
+    buffer[3] !== 0x47 ||
+    buffer[4] !== 0x0d ||
+    buffer[5] !== 0x0a ||
+    buffer[6] !== 0x1a ||
+    buffer[7] !== 0x0a
+  ) {
+    return false;
+  }
+
+  const ihdrLength = buffer.readUInt32BE(8);
+  const ihdrType = buffer.slice(12, 16).toString("ascii");
+  if (ihdrType !== "IHDR" || ihdrLength !== 13) {
+    return false;
+  }
+
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  if (width < 1 || width > MAX_DIMENSION || height < 1 || height > MAX_DIMENSION) {
+    return false;
+  }
+
+  let offset = 8;
+  while (offset + 12 <= buffer.length) {
+    const chunkLen = buffer.readUInt32BE(offset);
+    const chunkType = buffer.slice(offset + 4, offset + 8).toString("ascii");
+    const totalChunkLen = 12 + chunkLen;
+    if (offset + totalChunkLen > buffer.length) {
+      return false;
+    }
+    if (chunkType === "IEND") {
+      return chunkLen === 0;
+    }
+    offset += totalChunkLen;
+  }
+
+  return false;
+}
+
+/**
+ * Valida la estructura mínima de un archivo JPEG:
+ *   - Inicia con SOI (`0xFF 0xD8`) y cabecera válida (no truncada).
+ *   - Recorre segmentos acotados hasta SOS (`0xDA`) y confirma marcador EOI (`0xFF 0xD9`).
+ *
+ * @param {Buffer} buffer
+ * @returns {boolean}
+ */
+function isValidJpegStructure(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
+    return false;
+  }
+
+  if (buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
+    return false;
+  }
+
+  let offset = 2;
+  let hasSegment = false;
+
+  while (offset + 1 < buffer.length) {
+    if (buffer[offset] !== 0xff) {
+      return false;
+    }
+    const marker = buffer[offset + 1];
+
+    // Bytes de relleno 0xFF
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+
+    // EOI alcanzado directamente (requiere al menos un segmento previo)
+    if (marker === 0xd9) {
+      return hasSegment;
+    }
+
+    // Start of Scan: validar longitud de cabecera y buscar EOI posterior
+    if (marker === 0xda) {
+      if (offset + 4 > buffer.length) {
+        return false;
+      }
+      const sosLen = buffer.readUInt16BE(offset + 2);
+      const scanStart = offset + 2 + sosLen;
+      if (sosLen < 2 || scanStart >= buffer.length) {
+        return false;
+      }
+      const eoiIndex = buffer.indexOf(Buffer.from([0xff, 0xd9]), scanStart);
+      return eoiIndex !== -1;
+    }
+
+    // Marcadores sin longitud (RST0..RST7, TEM)
+    if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+      offset += 2;
+      continue;
+    }
+
+    if (offset + 4 > buffer.length) {
+      return false;
+    }
+    const segmentLen = buffer.readUInt16BE(offset + 2);
+    const segmentEnd = offset + 2 + segmentLen;
+    if (segmentLen < 2 || segmentEnd > buffer.length) {
+      return false;
+    }
+    hasSegment = true;
+    offset = segmentEnd;
+  }
+
+  return false;
+}
+
+/**
+ * Valida la estructura mínima de un archivo WebP (`RIFF....WEBP` + chunk VP8/VP8L/VP8X).
+ *
+ * @param {Buffer} buffer
+ * @returns {boolean}
+ */
+function isValidWebpStructure(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 20) {
+    return false;
+  }
+  if (
+    buffer.slice(0, 4).toString("ascii") !== "RIFF" ||
+    buffer.slice(8, 12).toString("ascii") !== "WEBP"
+  ) {
+    return false;
+  }
+  const riffSize = buffer.readUInt32LE(4);
+  if (riffSize < 12 || 8 + riffSize > buffer.length) {
+    return false;
+  }
+  const chunkType = buffer.slice(12, 16).toString("ascii");
+  return WEBP_CHUNK_TYPES.has(chunkType);
+}
+
+function isValidImageStructure(buffer, verifiedMime) {
+  if (verifiedMime === "image/png") return isValidPngStructure(buffer);
+  if (verifiedMime === "image/jpeg") return isValidJpegStructure(buffer);
+  if (verifiedMime === "image/webp") return isValidWebpStructure(buffer);
+  return false;
+}
+
 /**
  * Guarda 2: Verifica magic bytes reales del buffer (inmune a spoofing de Content-Type).
  */
@@ -141,6 +304,15 @@ class MagicBytesGuard extends IAvatarValidationHandler {
 
     fileContext.verifiedMime = detected.verifiedMime;
     fileContext.ext = detected.ext;
+
+    if (!isValidImageStructure(fileContext.buffer, detected.verifiedMime)) {
+      const err = new Error(
+        "Estructura binaria de imagen inválida o truncada."
+      );
+      err.statusCode = 400;
+      err.code = "INVALID_IMAGE_STRUCTURE";
+      throw err;
+    }
 
     return super.handle(fileContext);
   }
@@ -340,6 +512,13 @@ class AvatarService {
         valid: false,
         code: "INVALID_MAGIC_BYTES",
         error: `Firma binaria no permitida. Usa imágenes reales: ${ALLOWED_TYPES.join(", ")}`,
+      };
+    }
+    if (!isValidImageStructure(buffer, detected.verifiedMime)) {
+      return {
+        valid: false,
+        code: "INVALID_IMAGE_STRUCTURE",
+        error: "Estructura binaria de imagen inválida o truncada.",
       };
     }
     if (mimeType && !ALLOWED_TYPES.includes(mimeType)) {

@@ -5,7 +5,7 @@ relacionado con
 
 # DER 06 — Dominio de Finanzas Administrativas, Tesorería, Costos y Vistas Materializadas
 
-Modela la tesorería corporativa (`company_treasury`, `company_treasury_movements`), activos (`company_assets`), gastos manuales (`manual_expenses`), costos operacionales ETL (`operational_costs`), proyecciones KPI incrementales (`kpi_monthly_projections`) y las **4 vistas materializadas de analítica** (`mv_monthly_revenue`, `mv_monthly_kpis_by_type`, `mv_active_resources`, `mv_platform_kpis`).
+Modela la tesorería corporativa (`company_treasury`, `company_treasury_movements`), activos (`company_assets`), gastos manuales (`manual_expenses`), costos operacionales ETL (`operational_costs`), proyecciones KPI incrementales (`kpi_monthly_projections`), las **2 vistas materializadas activas en producción** (`mv_monthly_revenue`, `mv_monthly_kpis_by_type`) y el mantenimiento operativo delegado vía `MaintenanceRepository` (`analyticsAggregator` y `storageRetentionCron` con la RPC `purge_expired_operational_data`).
 
 ## 1. Diagrama Entidad-Relación del Dominio
 
@@ -78,19 +78,6 @@ erDiagram
         bigint platform_fee_cents
         numeric take_rate_pct
     }
-    mv_active_resources {
-        text resource_type
-        bigint active_count
-        bigint public_count
-        timestamptz refreshed_at
-    }
-    mv_platform_kpis {
-        date month
-        bigint active_users
-        bigint new_users
-        numeric gmv_cents
-        bigint total_queries
-    }
 ```
 
 ---
@@ -104,8 +91,16 @@ erDiagram
 - `public.operational_costs` (`CHECK (amount_cents >= 0)`, origen ETL de [CU19_ETL_Costos_Operativos](../casos_de_uso/CU19_ETL_Costos_Operativos.md)).
 - `public.kpi_monthly_projections` (índice único `uq_kpi_monthly_projections_key (period_month, metric_key, dimension)` actualizado vía `atomic_apply_kpi_delta`).
 
-### 4 Vistas Materializadas (SSOT — solo `service_role`, refresco `CONCURRENTLY`)
+### 2 Vistas Materializadas Activas en Producción (SSOT — solo `service_role`, refresco `CONCURRENTLY`)
 - `public.mv_monthly_revenue`
 - `public.mv_monthly_kpis_by_type`
-- `public.mv_active_resources`
-- `public.mv_platform_kpis`
+- *(Más la tabla de proyección incremental `public.kpi_monthly_projections`. Nota: `mv_active_resources` y `mv_platform_kpis` no existen en `pg_matviews` de producción.)*
+
+### Operaciones de Mantenimiento y Retención Delegadas vía `MaintenanceRepository` (Fase 2 — `D16`)
+- **`analyticsAggregator` → `MaintenanceRepository.refreshMaterializedView(viewName)`**: evalúa `DRY_RUN === 'true'` dinámicamente en cada ejecución y refresca exclusivamente las **2 vistas materializadas activas** (`mv_monthly_revenue`, `mv_monthly_kpis_by_type`) mediante allowlist estricta y `REFRESH MATERIALIZED VIEW CONCURRENTLY`.
+- **`storageRetentionCron` → `MaintenanceRepository.purgeExpiredOperationalData(batchSize)`**: invoca la RPC `public.purge_expired_operational_data(p_batch_size integer DEFAULT 500)` (`20261230150000_phase2_operational_retention_rpc.sql`, `SECURITY DEFINER`, `search_path = public, pg_temp`, exclusiva `service_role`, acotada por `ctid`, hasta `5` lotes × `500` con pausa de `200 ms`, diferida por `SystemHealthGovernor.shouldDeferNonUrgentCrons()`). Drena/trunca únicamente tablas operativas (`job_queue`, `mcp_sessions`, `notifications`, `api_key_usage_logs`, `pending_knowledge_items`, `mcp_security_audit_log`, `mcp_usage_log`, `observation_records`) y **excluye estrictamente todas las tablas financieras y de auditoría inmutable** (`transactions`, `escrow_holds`, `audit_logs`, `paypal_payments`, `campaign_settlement_ledger`).
+
+### Snapshot Consolidado del Dashboard Admin — Fase 4 Final (`D17` — 2026-12-30)
+- **`AnalyticsRepository` (31.º módulo) → `public.get_admin_dashboard_snapshot(p_months integer DEFAULT 12, p_startup_months integer DEFAULT 12) RETURNS jsonb`**: desplegada en **`20261230210000_phase4_admin_snapshot_and_rls_initplan.sql`** (`SELECT` analítico 100% read-only, `SECURITY DEFINER`, `SET search_path = public, pg_temp`, exclusiva `service_role`, `deleted_at IS NULL` en `operational_costs`, `manual_expenses` y `company_assets`).
+- **Consolidación `GET /api/admin/dashboard`**: pasa de **`35–38` queries → `1` RPC** + caché Redis `60s` (`admin:dashboard:v1:*`) + `Singleflight` + invalidación inmediata desde `control_AuditarFinanzasYTesoreria` (`updateTreasury`, `createExpense`, `deleteExpense`, `createAsset`, `deleteAsset`, `runCostEtl`, `importCsv`).
+- **`AuditLoggingDecorator`**: usa `BoundedLruMap` por instancia deduplicando lecturas GET (`300s` en producción) mientras las mutaciones siguen siendo síncronas.

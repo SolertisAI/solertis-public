@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Plus } from "lucide-react";
-import { getProviderOptions, getProviderModelIds } from "@/data/modelRegistry";
+import { useProviderOptions, useProviderModelIds } from "@/hooks/useRegistry";
 import { useLanguage } from "@/context/LanguageContext";
 
 interface AddEvalModelFormProps {
@@ -12,22 +12,26 @@ interface AddEvalModelFormProps {
 
 export function AddEvalModelForm({ onAdd, isUpdating }: AddEvalModelFormProps) {
   const { t } = useLanguage();
+  const providers = useProviderOptions();
+  const providerModelIds = useProviderModelIds();
   const [showForm, setShowForm] = useState(false);
   const [provider, setProvider] = useState("deepseek");
   const [modelName, setModelName] = useState("");
   const [apiKey, setApiKey] = useState("");
 
   useEffect(() => {
-    const models = getProviderModelIds();
-    setModelName(models[provider]?.[0] || "");
-  }, [provider]);
+    setModelName((prev) => {
+      const list = providerModelIds[provider] || [];
+      return list.includes(prev) ? prev : list[0] || "";
+    });
+  }, [provider, providerModelIds]);
 
   const handleAdd = async () => {
     if (!modelName || !apiKey) return;
     try {
       await onAdd({ provider, modelName, apiKey });
       setProvider("deepseek");
-      setModelName("");
+      setModelName(providerModelIds["deepseek"]?.[0] || "");
       setApiKey("");
       setShowForm(false);
     } catch {
@@ -44,7 +48,7 @@ export function AddEvalModelForm({ onAdd, isUpdating }: AddEvalModelFormProps) {
             onChange={(e) => setProvider(e.target.value)}
             className="w-full rounded-sm border border-white/10 bg-[#111114] p-2 text-[10px] text-white outline-none focus:border-[var(--accent-cyan)]"
           >
-            {getProviderOptions().map((p) => (
+            {providers.map((p) => (
               <option key={p.value} value={p.value} className="bg-[#111114]">
                 {p.label}
               </option>
@@ -55,7 +59,7 @@ export function AddEvalModelForm({ onAdd, isUpdating }: AddEvalModelFormProps) {
             onChange={(e) => setModelName(e.target.value)}
             className="w-full rounded-sm border border-white/10 bg-[#111114] p-2 text-[10px] text-white outline-none focus:border-[var(--accent-cyan)]"
           >
-            {(getProviderModelIds()[provider] || []).map((m) => (
+            {(providerModelIds[provider] || []).map((m) => (
               <option key={m} value={m} className="bg-[#111114]">
                 {m}
               </option>

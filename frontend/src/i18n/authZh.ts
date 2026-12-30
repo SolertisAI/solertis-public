@@ -18,5 +18,8 @@ const authZh = {
   "auth.registerButton": "创建账户",
   "auth.termsDpaLink": "条款和条件 · DPA",
   "auth.securityFooter": "AES-256 数据加密已激活 · 直接连接到 Supabase Auth",
+  "auth.passwordHint": "至少 8 个字符，需包含字母和数字（已启用泄露密码检查）。",
+  "auth.passwordPolicyError": "密码长度必须至少为 8 个字符，且同时包含字母和数字。",
+  "auth.passwordLeakedError": "该密码曾出现在已知的公开数据泄露中，请更换一个更安全的唯一密码。",
 };
 export default authZh;

@@ -18,12 +18,14 @@ const defaultSupabase = require('../../lib/supabase');
 const { redisCache: defaultRedis } = require('../../lib/redisCache');
 const defaultCrypto = require('../../lib/crypto');
 const Neo4jHelper = require('../Neo4jHelper');
+const { validateByodbNeo4jUriSync } = require('../validationService');
 const defaultLogger = require('../../lib/logger');
 
 const ROUTE_CACHE_PREFIX = 'rag:route:';
 const ROUTE_CACHE_TTL_SECONDS = 300; // 5 minutos
 
 const VALID_TIERS = new Set(['render_community', 'byodb']);
+const SAFE_SLUG_OR_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 class Neo4jTenantRouter {
   /**
@@ -105,6 +107,8 @@ class Neo4jTenantRouter {
       throw err;
     }
 
+    validateByodbNeo4jUriSync(config.neo4j_uri);
+
     let password;
     try {
       password = this.crypto.decrypt(config.neo4j_password_enc);
@@ -148,7 +152,7 @@ class Neo4jTenantRouter {
    */
   async resolveRoute(slugOrId) {
     const normalized = String(slugOrId || '').trim().toLowerCase();
-    if (!normalized) return null;
+    if (!normalized || !SAFE_SLUG_OR_ID_RE.test(normalized)) return null;
 
     const cacheKey = `${ROUTE_CACHE_PREFIX}${normalized}`;
     try {

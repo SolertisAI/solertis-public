@@ -68,7 +68,8 @@ const deepseekChat = async (systemPrompt, userMessage, opts = {}) => {
     const response = await fetchWithRetry(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        ...(opts.signal ? { signal: opts.signal } : {}),
     });
 
     if (!response.ok) {
@@ -142,7 +143,8 @@ const deepseekChatWithTools = async (systemPrompt, messages, tools = [], opts = 
     const response = await fetchWithRetry(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        ...(opts.signal ? { signal: opts.signal } : {}),
     });
 
     if (!response.ok) {

@@ -54,7 +54,14 @@ const BUILT_AT = process.env.BUILT_AT || new Date().toISOString();
 
 
 const errorHandler = require("./middleware/errorHandler");
-const { SESSION_COOKIE_NAME, cookieParserMiddleware } = require("./lib/authHelpers");
+const { createCsrfOriginGuard } = require("./middleware/csrfOriginGuard");
+const supabase = require("./lib/supabase");
+const {
+  SESSION_COOKIE_NAME,
+  cookieParserMiddleware,
+  extractJwtToken,
+  invalidateJwtToken,
+} = require("./lib/authHelpers");
 
 // ── Importar rutas ────────────────────────────────────────────────────────────
 const authRoutes = require("./routes/auth.routes");
@@ -81,7 +88,7 @@ const JobQueueService = require("./services/JobQueueService");
 const EscrowReconciliationService = require("./services/EscrowReconciliationService");
 const CampaignReconciliationService = require("./services/CampaignReconciliationService");
 const AnalyticsAggregator = require("./cron/analyticsAggregator");
-const ObservationCleaner = require("./cron/observationCleaner");
+const storageRetentionCron = require("./cron/storageRetentionCron");
 const PendingQueuePurger = require("./cron/pendingQueuePurger");
 const ContinuousLearningCron = require("./cron/continuousLearningCron");
 const { ragSyncOutboxWorker } = require("./workers/RagSyncOutboxWorker");
@@ -94,6 +101,9 @@ const LLMHelper = require("./services/LLMHelper");
 const Neo4jHelper = require("./services/Neo4jHelper");
 const { redisCache } = require("./lib/redisCache");
 const orphanUploadJanitor = require("./services/OrphanUploadJanitor");
+const chatStreamSubject = require("./services/chat/ChatStreamSubject");
+const { SSEStreamStrategy } = require("./services/gateway/ResponseStrategies");
+const mcpSessionContext = require("./lib/mcpSessionContext");
 
 // Suscribir AlertDispatcher (Observer) al SystemHealthGovernor (State/Subject)
 systemHealthGovernor.subscribe(alertDispatcher);
@@ -127,6 +137,9 @@ const pinoHttp = require("pino-http");
 const logger = require("./lib/logger");
 app.use(pinoHttp({
   logger,
+  autoLogging: {
+    ignore: (req) => { const p = (req.url || '').split('?')[0]; return p === '/health' || p === '/'; }
+  },
   redact: {
     paths: [
       'req.headers.authorization',
@@ -172,12 +185,27 @@ app.options("/{*splat}", cors(corsOptions));
 // Poblar req.cookies desde req.headers.cookie (DT10)
 app.use(cookieParserMiddleware);
 
+// Defensa CSRF / Origin Guard para mutaciones autenticadas por cookie HttpOnly (Fase 3)
+app.use(createCsrfOriginGuard({ isAllowedOrigin }));
+
 // Captura el body CRUDO del webhook de PayPal ANTES de que express.json lo
 // parsee: la verificación de firma HS256 requiere el body exacto byte a byte.
 app.use("/api/paypal/webhook", express.raw({ type: "application/json" }));
 
-// Parseo de JSON en el body de las peticiones
-app.use(express.json({ limit: "5mb" }));
+// Tiering express.json (Express 5.2.1): 5mb solo en rutas POST de ingesta/creación
+app.post(
+  [
+    "/api/rags",
+    "/api/rags/analyze-ingestion",
+    "/api/rags/:id/ingest/edge-chunks",
+    "/api/rags/:id/sources",
+    "/api/rags/:id/notebooks",
+  ],
+  express.json({ limit: "5mb" })
+);
+
+// Parseo de JSON en el body de las peticiones (límite global endurecido a 1mb)
+app.use(express.json({ limit: "1mb" }));
 
 // ── Health Check & Root Endpoint ──────────────────────────────────────────────
 app.get(["/", "/health"], (req, res) => {
@@ -243,7 +271,7 @@ app.use("/api", ipPreLimiter());
 app.use("/v1", ipPreLimiter());
 app.use("/mcp/rags", ipPreLimiter());
 
-app.post("/api/auth/session", (req, res) => {
+app.post("/api/auth/session", async (req, res) => {
   let accessToken = req.body && typeof req.body.access_token === "string"
     ? req.body.access_token.trim()
     : "";
@@ -255,23 +283,42 @@ app.post("/api/auth/session", (req, res) => {
     }
   }
 
-  // Validar que access_token sea un string JWT no vacío (3 segmentos separados por '.')
+  // Validar primero que access_token sea un string JWT no vacío (3 segmentos separados por '.')
   if (!accessToken || accessToken.split(".").length !== 3) {
     return res.status(400).json({
       error: "access_token JWT válido es requerido.",
     });
   }
 
+  // Validar criptográficamente el token contra Supabase Auth antes de emitir la cookie
+  try {
+    const { data, error } = await supabase.auth.getUser(accessToken);
+    if (error || !data || !data.user) {
+      return res.status(401).json({
+        error: "Token de sesión inválido o expirado",
+        code: "INVALID_SESSION_TOKEN",
+      });
+    }
+  } catch (_err) {
+    return res.status(401).json({
+      error: "Token de sesión inválido o expirado",
+      code: "INVALID_SESSION_TOKEN",
+    });
+  }
+
   const rawExpires = req.body && req.body.expires_in;
-  const maxAge = Number.isFinite(Number(rawExpires)) && Number(rawExpires) > 0
+  const requestedSeconds = Number.isFinite(Number(rawExpires)) && Number(rawExpires) > 0
     ? Math.floor(Number(rawExpires))
     : 3600;
+  // Acotar maxAge al rango [60s, 86400s] (equivalente a [60_000ms, 86_400_000ms])
+  const maxAge = Math.min(Math.max(requestedSeconds, 60), 86400);
 
   res.setHeader("Set-Cookie", buildSessionCookieString(accessToken, maxAge));
   return res.status(200).json({ status: "ok", authenticated: true });
 });
 
-app.delete("/api/auth/session", (_req, res) => {
+app.delete("/api/auth/session", (req, res) => {
+  invalidateJwtToken(extractJwtToken(req));
   res.setHeader("Set-Cookie", buildSessionCookieString("", 0));
   return res.status(200).json({ status: "ok", authenticated: false });
 });
@@ -316,6 +363,129 @@ app.use((req, res, next) => {
 // ── Middleware de errores global (siempre al final) ───────────────────────────
 app.use(errorHandler);
 
+// ── Graceful Shutdown Factory (aislada de Supertest — D11) ──────────────────
+/**
+ * Construye un handler de apagado ordenado idempotente.
+ * No registra listeners de proceso al importar el módulo; se arma únicamente en `startServer()`.
+ *
+ * @param {object} [deps={}]
+ * @returns {(signal?: string) => Promise<void>}
+ */
+function createGracefulShutdown(deps = {}) {
+  const {
+    server = null,
+    exitFn = process.exit,
+    timeoutMs = 25000,
+    stopTimers = null,
+    systemHealthGovernor: gov = systemHealthGovernor,
+    escrowReconciliation = EscrowReconciliationService,
+    campaignReconciliation = CampaignReconciliationService,
+    keyVaultService: kv = keyVaultService,
+    storageRetentionCron: retentionCron = storageRetentionCron,
+    chatStreamSubject: chatStreams = chatStreamSubject,
+    sseStreamStrategy = SSEStreamStrategy,
+    mcpSessionContext: mcpSessions = mcpSessionContext,
+    jobQueueService = JobQueueService,
+    ragSyncOutboxWorker: ragOutbox = ragSyncOutboxWorker,
+    financialOutboxWorker: finOutbox = financialOutboxWorker,
+    neo4jHelper = Neo4jHelper,
+    llmHelper = LLMHelper,
+    redisCache: cache = redisCache,
+    logger: log = logger,
+  } = deps;
+
+  let isShuttingDown = false;
+
+  return async function gracefulShutdown(signal = "SIGTERM") {
+    if (isShuttingDown) {
+      return;
+    }
+    isShuttingDown = true;
+
+    log?.info?.({ signal, timeoutMs }, "[Shutdown] Iniciando apagado ordenado");
+
+    // 1. Armar watchdog (unref para no mantener vivo el loop si el cierre termina antes)
+    const watchdog = setTimeout(() => {
+      log?.error?.({ signal, timeoutMs }, "[Shutdown] Timeout de apagado alcanzado; forzando exit(1)");
+      exitFn(1);
+    }, timeoutMs);
+    if (typeof watchdog.unref === "function") {
+      watchdog.unref();
+    }
+
+    try {
+      // 2. Cerrar aceptación de nuevas conexiones HTTP y conexiones idle
+      let serverClosePromise = null;
+      if (server && typeof server.close === "function" && server.listening !== false) {
+        serverClosePromise = new Promise((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
+          };
+          try {
+            const maybePromise = server.close(done);
+            if (maybePromise && typeof maybePromise.then === "function") {
+              maybePromise.then(done, done);
+            }
+          } catch (_) {
+            done();
+          }
+        });
+      }
+      if (server && typeof server.closeIdleConnections === "function") {
+        try {
+          server.closeIdleConnections();
+        } catch (_) {
+          /* best-effort */
+        }
+      }
+
+      // 3. Detener timers/servicios y cerrar streams SSE/MCP activos
+      try { stopTimers?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error en stopTimers"); }
+      try { gov?.stop?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error deteniendo systemHealthGovernor"); }
+      try { escrowReconciliation?.stop?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error deteniendo escrowReconciliation"); }
+      try { campaignReconciliation?.stop?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error deteniendo campaignReconciliation"); }
+      try { kv?.stopAutoRefresh?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error deteniendo keyVaultService"); }
+      try { retentionCron?.stop?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error deteniendo storageRetentionCron"); }
+
+      try { chatStreams?.closeAllActiveStreams?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error cerrando ChatStreamSubject streams"); }
+      try { sseStreamStrategy?.closeAllActiveStreams?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error cerrando SSEStreamStrategy streams"); }
+      try { await mcpSessions?.closeAllLocalSessions?.(); } catch (err) { log?.warn?.({ err }, "[Shutdown] Error cerrando sesiones MCP locales"); }
+
+      // 4. Drenar trabajos en vuelo
+      await Promise.allSettled([
+        jobQueueService?.drain?.(15000),
+        ragOutbox?.drain?.(10000),
+        finOutbox?.drain?.(10000),
+      ]);
+
+      // Esperar cierre de sockets HTTP ya drenados (si server.close fue disparado)
+      if (serverClosePromise) {
+        await serverClosePromise;
+      }
+
+      // 5. Recién después del drain, cerrar conexiones de infraestructura
+      await Promise.allSettled([
+        neo4jHelper?.closeAllDrivers?.(),
+        llmHelper?.releaseEdgePipelines?.(),
+        cache?.disconnect?.(),
+      ]);
+
+      // 6. Desarmar watchdog y salir limpiamente
+      clearTimeout(watchdog);
+      log?.info?.({ signal }, "[Shutdown] Apagado ordenado completado");
+      exitFn(0);
+    } catch (err) {
+      clearTimeout(watchdog);
+      log?.error?.({ err, signal }, "[Shutdown] Error durante apagado ordenado");
+      exitFn(1);
+    }
+  };
+}
+
 // ── Iniciar servidor y sincronizar base de datos ──────────────────────────────
 /**
  * Función de arranque asíncrona.
@@ -329,113 +499,139 @@ const startServer = async () => {
       );
     }
 
-    // Cargar DEKs desde Supabase Vault KMS (Envelope Encryption — DT2) antes de iniciar workers
+    // Cargar DEKs desde Supabase Vault KMS (Envelope Encryption — DT2) SIEMPRE activo
+    // (fuera del gate RUN_BACKGROUND_WORKERS) para que las rutas HTTP puedan descifrar credenciales.
     if (process.env.NODE_ENV !== "test") {
       await keyVaultService.initialize({ bootstrapFromEnv: true });
       keyVaultService.startAutoRefresh();
     }
 
-    // Iniciar workers de background
-    JobQueueService.start();
-    EscrowReconciliationService.start();
-    CampaignReconciliationService.start();
-
-    // Analytics aggregation cada 6 horas (no bloqueante al startup)
-    setInterval(() => {
-      if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
-        logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] AnalyticsAggregator pospuesto por alta carga');
-        return;
+    const backgroundTimers = [];
+    const trackInterval = (fn, ms) => {
+      const handle = setInterval(fn, ms);
+      if (typeof handle.unref === "function") handle.unref();
+      backgroundTimers.push({ type: "interval", handle });
+      return handle;
+    };
+    const trackTimeout = (fn, ms) => {
+      const handle = setTimeout(fn, ms);
+      if (typeof handle.unref === "function") handle.unref();
+      backgroundTimers.push({ type: "timeout", handle });
+      return handle;
+    };
+    const stopTimers = () => {
+      while (backgroundTimers.length > 0) {
+        const entry = backgroundTimers.pop();
+        if (entry.type === "interval") clearInterval(entry.handle);
+        else clearTimeout(entry.handle);
       }
-      AnalyticsAggregator.run().catch(err => logger.error(err, 'Analytics aggregation cycle failed'));
-    }, 6 * 3600000).unref();
-    // Primera ejecución a los 60s para dar tiempo a que todo inicialice
-    setTimeout(() => {
-      if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
-        logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] AnalyticsAggregator inicial pospuesto por alta carga');
-        return;
-      }
-      AnalyticsAggregator.run().catch(err => logger.error(err, 'Analytics initial aggregation failed'));
-    }, 60000).unref();
+    };
 
-    // ── Módulo de Adquisición de Aprendizaje Continuo (cron nocturno) ─────────
-    // Orquestador nocturno: encola utility-judge/consolidate, recalc de votos,
-    // embudo de captura y recompensas por nodo (idempotente, vía job_queue).
-    setInterval(() => {
-      if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
-        logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] ContinuousLearningCron pospuesto por alta carga');
-        return;
-      }
-      ContinuousLearningCron.run().catch(err => logger.error(err, 'Continuous learning nightly cycle failed'));
-    }, 24 * 3600000).unref();
-    setTimeout(() => {
-      if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
-        logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] ContinuousLearningCron inicial pospuesto por alta carga');
-        return;
-      }
-      ContinuousLearningCron.run().catch(err => logger.error(err, 'Continuous learning initial cycle failed'));
-    }, 300000).unref();
+    const runBackgroundWorkers = process.env.RUN_BACKGROUND_WORKERS !== "false";
+    if (runBackgroundWorkers) {
+      // Iniciar workers de background
+      JobQueueService.start();
+      EscrowReconciliationService.start();
+      CampaignReconciliationService.start();
 
-    // Limpieza de payloads de observación (TTL 7d / purge 90d) y expiración de pendientes.
-    setInterval(() => {
-      ObservationCleaner.run().catch(err => logger.error(err, 'Observation cleaner cycle failed'));
-      PendingQueuePurger.run().catch(err => logger.error(err, 'Pending queue purger cycle failed'));
-    }, 24 * 3600000).unref();
+      // Analytics aggregation cada 6 horas (no bloqueante al startup)
+      const analyticsInterval = trackInterval(() => {
+        if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
+          logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] AnalyticsAggregator pospuesto por alta carga');
+          return;
+        }
+        AnalyticsAggregator.run().catch(err => logger.error(err, 'Analytics aggregation cycle failed'));
+      }, 6 * 3600000);
+      // Primera ejecución a los 60s para dar tiempo a que todo inicialice
+      const analyticsInitialTimeout = trackTimeout(() => {
+        if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
+          logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] AnalyticsAggregator inicial pospuesto por alta carga');
+          return;
+        }
+        AnalyticsAggregator.run().catch(err => logger.error(err, 'Analytics initial aggregation failed'));
+      }, 60000);
 
-    // ── Workers de Transactional Outbox y Purgador Diario (Fase 1) ────────────
-    let outboxPurgerInterval = null;
-    if (process.env.NODE_ENV !== "test") {
-      ragSyncOutboxWorker.start();
-      financialOutboxWorker.start();
-      systemHealthGovernor.start();
-
-      // Fase 2: recolector de fuentes 'uploading' huérfanas (cada 10 min).
-      let orphanJanitorInterval = setInterval(() => {
-        orphanUploadJanitor.sweep().catch((err) =>
-          logger.error(err, 'OrphanUploadJanitor sweep failed')
-        );
-      }, 10 * 60 * 1000);
-      orphanJanitorInterval.unref();
-
-      outboxPurgerInterval = setInterval(() => {
-        ragSyncOutboxWorker.purgeCompleted(30).catch(err =>
-          logger.error(err, 'RagSyncOutboxWorker daily purge failed')
-        );
-        financialOutboxWorker.purgeCompleted(30).catch(err =>
-          logger.error(err, 'FinancialOutboxWorker daily purge failed')
-        );
+      // ── Módulo de Adquisición de Aprendizaje Continuo (cron nocturno) ─────────
+      // Orquestador nocturno: encola utility-judge/consolidate, recalc de votos,
+      // embudo de captura y recompensas por nodo (idempotente, vía job_queue).
+      const continuousLearningInterval = trackInterval(() => {
+        if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
+          logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] ContinuousLearningCron pospuesto por alta carga');
+          return;
+        }
+        ContinuousLearningCron.run().catch(err => logger.error(err, 'Continuous learning nightly cycle failed'));
       }, 24 * 3600000);
-      outboxPurgerInterval.unref();
+      const continuousLearningInitialTimeout = trackTimeout(() => {
+        if (systemHealthGovernor.shouldDeferNonUrgentCrons()) {
+          logger.info({ state: systemHealthGovernor.getStateName() }, '[SystemHealthGovernor] ContinuousLearningCron inicial pospuesto por alta carga');
+          return;
+        }
+        ContinuousLearningCron.run().catch(err => logger.error(err, 'Continuous learning initial cycle failed'));
+      }, 300000);
 
-      const shutdownOutboxWorkers = () => {
-        systemHealthGovernor.stop();
-        ragSyncOutboxWorker.stop();
-        financialOutboxWorker.stop();
-        JobQueueService.stop();
-        CampaignReconciliationService.stop();
-        EscrowReconciliationService.stop();
-        keyVaultService.stopAutoRefresh();
-        if (orphanJanitorInterval) {
-          clearInterval(orphanJanitorInterval);
-          orphanJanitorInterval = null;
-        }
-        if (outboxPurgerInterval) {
-          clearInterval(outboxPurgerInterval);
-          outboxPurgerInterval = null;
-        }
-        // Cierre limpio de drivers Bolt, pipelines ONNX y sockets Redis (Fase 0/1).
-        Promise.resolve(Neo4jHelper.closeAllDrivers()).catch(() => {});
-        Promise.resolve(LLMHelper.releaseEdgePipelines()).catch(() => {});
-        Promise.resolve(redisCache.disconnect()).catch(() => {});
-      };
-      process.once("SIGTERM", shutdownOutboxWorkers);
-      process.once("SIGINT", shutdownOutboxWorkers);
+      // Retención operativa unificada anti-500 MB (RPC purge_expired_operational_data).
+      storageRetentionCron.start();
+
+      // Expiración diaria de pendientes (retención de observation_records cubierta por storageRetentionCron).
+      const pendingQueuePurgerInterval = trackInterval(() => {
+        PendingQueuePurger.run().catch(err => logger.error(err, 'Pending queue purger cycle failed'));
+      }, 24 * 3600000);
+
+      // ── Workers de Transactional Outbox y Purgador Diario (Fase 1) ────────────
+      if (process.env.NODE_ENV !== "test") {
+        ragSyncOutboxWorker.start();
+        financialOutboxWorker.start();
+        systemHealthGovernor.start();
+
+        // Fase 2: recolector de fuentes 'uploading' huérfanas (cada 10 min).
+        const orphanJanitorInterval = trackInterval(() => {
+          orphanUploadJanitor.sweep().catch((err) =>
+            logger.error(err, 'OrphanUploadJanitor sweep failed')
+          );
+        }, 10 * 60 * 1000);
+
+        const outboxPurgerInterval = trackInterval(() => {
+          ragSyncOutboxWorker.purgeCompleted(30).catch(err =>
+            logger.error(err, 'RagSyncOutboxWorker daily purge failed')
+          );
+          financialOutboxWorker.purgeCompleted(30).catch(err =>
+            logger.error(err, 'FinancialOutboxWorker daily purge failed')
+          );
+        }, 24 * 3600000);
+
+        void orphanJanitorInterval;
+        void outboxPurgerInterval;
+      }
+
+      void analyticsInterval;
+      void analyticsInitialTimeout;
+      void continuousLearningInterval;
+      void continuousLearningInitialTimeout;
+      void pendingQueuePurgerInterval;
+    } else {
+      logger.info('[Startup] RUN_BACKGROUND_WORKERS=false — workers y crons periódicos omitidos');
     }
 
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
       logger.info({ port: PORT }, `Solertis Backend corriendo en http://localhost:${PORT}`);
       logger.info({ healthUrl: `http://localhost:${PORT}/health` }, 'Health check listo');
       // Resuelve el entorno de PayPal y calienta el token sin bloquear el arranque.
       paypalService.warmUp();
+    });
+
+    const gracefulShutdown = createGracefulShutdown({
+      server,
+      stopTimers,
+    });
+
+    process.on("SIGTERM", () => { gracefulShutdown("SIGTERM"); });
+    process.on("SIGINT", () => { gracefulShutdown("SIGINT"); });
+    process.on("unhandledRejection", (reason) => {
+      logger.error({ err: reason }, "[Process] unhandledRejection detectada");
+    });
+    process.on("uncaughtException", (err) => {
+      logger.fatal({ err }, "[Process] uncaughtException detectada; iniciando apagado ordenado");
+      gracefulShutdown("uncaughtException");
     });
   } catch (error) {
     logger.error({ err: error?.message || error }, 'Error al iniciar el servidor');
@@ -452,5 +648,7 @@ if (require.main === module) {
 app.stopMonitoring = () => {
   systemHealthGovernor.stop();
 };
+app.createGracefulShutdown = createGracefulShutdown;
+app.isAllowedOrigin = isAllowedOrigin;
 
 module.exports = app; // Exportar para tests con Supertest

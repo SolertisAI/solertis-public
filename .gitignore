@@ -57,7 +57,7 @@ coverage/
 docs/*
 !docs/general/
 !docs/MANUAL_USUARIO.md
-context/
+/context/
 publicidad/
 scratch/
 backend/data/

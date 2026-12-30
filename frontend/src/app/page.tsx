@@ -66,7 +66,7 @@ function HomePageContent() {
       });
       return res.data || [];
     },
-    enabled: workspaceMode === "consumidor",
+    enabled: catalogEnabled && workspaceMode === "consumidor",
   });
 
   // === Derived: filtered + sorted RAGs ===
@@ -154,18 +154,27 @@ function HomePageContent() {
   // If user is searching, show flat results instead of sections
   const isFiltering = search.trim().length > 0;
 
-  // === Loading Screen ===
-  if (loading || (user && !profile)) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#050506]">
-        <div className="flex flex-col items-center gap-3">
-          <span className="pulse-dot h-3 w-3 rounded-full bg-[var(--accent-cyan)]" />
-          <span className="mono text-[9px] uppercase tracking-widest text-white/40">
-            {t("common.loading")}
-          </span>
-        </div>
-      </div>
-    );
+  // === Not Logged In — Landing Page / Auth / Guest Explorer ===
+  // Determinístico entre SSR y primer render cliente: no bloquear la landing
+  // con el spinner de `loading` de Auth cuando `!user && !enteredExplorer && !showAuth`.
+  if (!user) {
+    if (showAuth) {
+      return <AuthPage />;
+    }
+    if (!enteredExplorer) {
+      return (
+        <LandingPage
+          onEnter={() => setShowAuth(true)}
+          onExploreNetwork={() => setEnteredExplorer(true)}
+        />
+      );
+    }
+    if (loading) {
+      return <HomeLoadingFallback />;
+    }
+    // `enteredExplorer === true` → cae al render de vistas en modo invitado con header seguro.
+  } else if (loading || !profile) {
+    return <HomeLoadingFallback />;
   }
 
   const headerEl = (
@@ -189,22 +198,6 @@ function HomePageContent() {
       }
     />
   );
-
-  // === Not Logged In — Landing Page / Auth / Guest Explorer ===
-  if (!user) {
-    if (showAuth) {
-      return <AuthPage />;
-    }
-    if (!enteredExplorer) {
-      return (
-        <LandingPage
-          onEnter={() => setShowAuth(true)}
-          onExploreNetwork={() => setEnteredExplorer(true)}
-        />
-      );
-    }
-    // `enteredExplorer === true` → cae al render de vistas en modo invitado con header seguro.
-  }
 
   // === Consumidor / Contribuidor Screens ===
   if (workspaceMode === "consumidor" || workspaceMode === "contribuidor") {

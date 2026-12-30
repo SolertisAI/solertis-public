@@ -25,6 +25,9 @@ const silkscreen = Silkscreen({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_SITE_URL || "https://www.solertis.dev"
+  ),
   title: "SOLERTIS — Protocolo de Red",
   description:
     "Plataforma RAG de código abierto con arquitectura BYODB + Thin Platform + Gatekeeping. Busca, contribuye y despliega redes de datos semánticas.",
@@ -72,13 +75,6 @@ export default function RootLayout({
         <link rel="icon" type="image/png" href="/icon.png?v=3" />
         <link rel="shortcut icon" href="/favicon.ico?v=3" />
         <link rel="apple-touch-icon" href="/icon.png?v=3" />
-        {/* Google Fonts CDN Links Fallback para Microsoft Clarity Replay */}
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;700&family=Silkscreen:wght@400;700&display=swap"
-        />
 
         {/* Estilos Críticos Inyectados Inline para garantizar que Clarity Replay tenga tokens y fondo oscuro */}
         <style
@@ -97,13 +93,13 @@ export default function RootLayout({
               html, body {
                 background-color: #050506 !important;
                 color: #e0e0e0 !important;
-                font-family: 'Inter', system-ui, sans-serif;
+                font-family: var(--font-inter), 'Inter', system-ui, sans-serif;
               }
               .pixel, .pixel-3d, .pixel-clean {
-                font-family: 'Silkscreen', monospace;
+                font-family: var(--font-silkscreen), 'Silkscreen', monospace;
               }
               .mono {
-                font-family: 'JetBrains Mono', monospace;
+                font-family: var(--font-jetbrains-mono), 'JetBrains Mono', monospace;
               }
               .dot-background {
                 background-image: radial-gradient(circle, #1a1a1a 1px, transparent 1px) !important;

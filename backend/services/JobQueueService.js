@@ -20,10 +20,12 @@ const nodeCrypto = require('crypto');
 const { RagExecutionContext } = require('./rag/RagExecutionContext');
 const logger = require('../lib/logger');
 const { AdaptivePollScheduler } = require('../lib/AdaptivePollScheduler');
+const { registerExtractedHandlers } = require('../workers/handlers');
 
 const MIN_POLL_INTERVAL_MS = 1000;
 const MAX_POLL_INTERVAL_MS = 15000;
 const LOCK_TTL_MS = 300000; // 5 minutos — si un worker crashea, el job se libera
+const HEARTBEAT_INTERVAL_MS = 90000; // 90 segundos — extiende locked_until durante ejecuciones largas
 const LOCK_RECONCILE_INTERVAL_MS = 60000; // reconciliación de locks expirados, separada del polling
 const INSTANCE_ID = `worker_${nodeCrypto.randomUUID().slice(0, 8)}`;
 
@@ -71,6 +73,7 @@ let lockReconcileTimer = null;
 let started = false;
 let processing = false;
 let paused = false;
+let _inFlightPromise = null;
 
 /**
  * Registra un handler para un tipo de trabajo.
@@ -162,21 +165,31 @@ const claimNextJobFallback = async (now, lockUntil) => {
 };
 
 /**
- * Auto-reconcilia trabajos que quedaron trabados en 'processing' con lock expirado.
+ * Auto-reconcilia trabajos que quedaron trabados en 'processing' con lock expirado
+ * de forma atómica en PostgreSQL (`reconcile_expired_job_locks_atomic`).
  * Corre en un timer independiente (60 s) para no acoplarse al ciclo de claim.
  */
 const reconcileExpiredLocks = async () => {
-    const now = new Date().toISOString();
-    await supabase
-        .from('job_queue')
-        .update({
-            status: 'created',
-            locked_by: null,
-            locked_until: null,
-            started_at: null
-        })
-        .eq('status', 'processing')
-        .lt('locked_until', now);
+    const { data, error } = await supabase.rpc('reconcile_expired_job_locks_atomic', {
+        p_max_retries: MAX_RETRIES,
+    });
+
+    if (error) {
+        logger.warn(
+            { err: error.message || error, instanceId: INSTANCE_ID },
+            '[JobQueue] Error en RPC reconcile_expired_job_locks_atomic'
+        );
+        return null;
+    }
+
+    if (data && (data.requeued > 0 || data.failed > 0)) {
+        logger.info(
+            { result: data, instanceId: INSTANCE_ID },
+            '[JobQueue] Locks expirados reconciliados atómicamente'
+        );
+    }
+
+    return data || null;
 };
 
 /**
@@ -186,6 +199,11 @@ const reconcileExpiredLocks = async () => {
 const pollTick = async () => {
     if (processing || paused) return false;
     processing = true;
+
+    let resolveInFlight;
+    _inFlightPromise = new Promise((resolve) => {
+        resolveInFlight = resolve;
+    });
 
     try {
         const job = await claimNextJob();
@@ -199,6 +217,8 @@ const pollTick = async () => {
         return false;
     } finally {
         processing = false;
+        resolveInFlight();
+        _inFlightPromise = null;
     }
 };
 
@@ -232,18 +252,45 @@ const processJob = async (job) => {
     const handler = handlers.get(job.type);
     if (!handler) {
         logger.warn({ jobType: job.type, jobId: job.id }, '[JobQueue] No handler for type');
-        await supabase
+        const { error: noHandlerErr } = await supabase
             .from('job_queue')
             .update({ status: 'failed', error: `No handler registered for type ${job.type}`, completed_at: new Date() })
-            .eq('id', job.id);
+            .eq('id', job.id)
+            .eq('locked_by', INSTANCE_ID);
+        if (noHandlerErr) {
+            logger.warn({ jobId: job.id, err: noHandlerErr.message || noHandlerErr }, '[JobQueue] Error marcando job sin handler como failed');
+        }
         return;
     }
 
     logger.info({ jobId: job.id, jobType: job.type }, '[JobQueue] Processing job');
 
     try {
-        const output = await handler(job.payload, job.id);
-        await supabase
+        let output;
+        const heartbeatTimer = setInterval(async () => {
+            try {
+                const extendedUntil = new Date(Date.now() + LOCK_TTL_MS).toISOString();
+                const { error: hbErr } = await supabase
+                    .from('job_queue')
+                    .update({ locked_until: extendedUntil })
+                    .eq('id', job.id)
+                    .eq('locked_by', INSTANCE_ID);
+                if (hbErr) {
+                    logger.warn({ jobId: job.id, err: hbErr.message || hbErr }, '[JobQueue] Heartbeat update error');
+                }
+            } catch (hbEx) {
+                logger.warn({ jobId: job.id, err: hbEx.message }, '[JobQueue] Heartbeat exception');
+            }
+        }, HEARTBEAT_INTERVAL_MS);
+        heartbeatTimer.unref?.();
+
+        try {
+            output = await handler(job.payload, job.id);
+        } finally {
+            clearInterval(heartbeatTimer);
+        }
+
+        const completeQuery = supabase
             .from('job_queue')
             .update({
                 status: 'completed',
@@ -253,8 +300,20 @@ const processJob = async (job) => {
                 locked_by: null,
                 locked_until: null
             })
-            .eq('id', job.id);
-        logger.info({ jobId: job.id }, '[JobQueue] Job completed');
+            .eq('id', job.id)
+            .eq('locked_by', INSTANCE_ID);
+
+        const { data: completedRows, error: completeError } = typeof completeQuery.select === 'function'
+            ? await completeQuery.select('id')
+            : await completeQuery;
+
+        if (completeError) {
+            logger.warn({ jobId: job.id, err: completeError.message || completeError }, '[JobQueue] Error actualizando job a completed');
+        } else if (Array.isArray(completedRows) && completedRows.length === 0) {
+            logger.warn({ jobId: job.id, instanceId: INSTANCE_ID }, '[JobQueue] Lock perdido (fencing); transición a completed omitida');
+        } else {
+            logger.info({ jobId: job.id }, '[JobQueue] Job completed');
+        }
     } catch (err) {
         logger.error({ jobId: job.id, err }, '[JobQueue] Job failed');
 
@@ -267,7 +326,7 @@ const processJob = async (job) => {
             // antes de que `next_retry_at` sea alcanzable (claim_job_atomic lo respeta en BD).
             scheduler.setNextDeadline(Date.now() + delayMs);
             const nextRetryAt = new Date(Date.now() + delayMs).toISOString();
-            await supabase
+            const retryQuery = supabase
                 .from('job_queue')
                 .update({
                     status: 'created', // Vuelve a la cola
@@ -279,11 +338,22 @@ const processJob = async (job) => {
                     locked_by: null,
                     locked_until: null
                 })
-                .eq('id', job.id);
+                .eq('id', job.id)
+                .eq('locked_by', INSTANCE_ID);
+
+            const { data: retryRows, error: retryError } = typeof retryQuery.select === 'function'
+                ? await retryQuery.select('id')
+                : await retryQuery;
+
+            if (retryError) {
+                logger.warn({ jobId: job.id, err: retryError.message || retryError }, '[JobQueue] Error reprogramando reintento');
+            } else if (Array.isArray(retryRows) && retryRows.length === 0) {
+                logger.warn({ jobId: job.id, instanceId: INSTANCE_ID }, '[JobQueue] Lock perdido (fencing); reprogramación omitida');
+            }
         } else {
             // Se agotaron los reintentos — marcar como failed definitivo
             logger.error({ jobId: job.id, retryCount: retryCount - 1, maxRetries: MAX_RETRIES }, '[JobQueue] Job agotó reintentos');
-            await supabase
+            const failQuery = supabase
                 .from('job_queue')
                 .update({
                     status: 'failed',
@@ -293,7 +363,18 @@ const processJob = async (job) => {
                     locked_by: null,
                     locked_until: null
                 })
-                .eq('id', job.id);
+                .eq('id', job.id)
+                .eq('locked_by', INSTANCE_ID);
+
+            const { data: failedRows, error: failError } = typeof failQuery.select === 'function'
+                ? await failQuery.select('id')
+                : await failQuery;
+
+            if (failError) {
+                logger.warn({ jobId: job.id, err: failError.message || failError }, '[JobQueue] Error marcando job como failed');
+            } else if (Array.isArray(failedRows) && failedRows.length === 0) {
+                logger.warn({ jobId: job.id, instanceId: INSTANCE_ID }, '[JobQueue] Lock perdido (fencing); transición a failed omitida');
+            }
         }
     }
 };
@@ -382,6 +463,57 @@ const stop = () => {
         lockReconcileTimer = null;
     }
     logger.info('[JobQueue] Worker detenido');
+};
+
+/**
+ * Detiene nuevos claims y espera a que el job actualmente en vuelo termine o venza `timeoutMs`.
+ * @param {number} [timeoutMs=15000]
+ * @returns {Promise<{ drained: boolean, timedOut: boolean }>}
+ */
+const drain = async (timeoutMs = 15000) => {
+    stop();
+    if (!_inFlightPromise && !processing) {
+        return { drained: true, timedOut: false };
+    }
+
+    const inFlight = _inFlightPromise;
+    let timer = null;
+    let timedOut = false;
+
+    try {
+        if (inFlight) {
+            const timeoutPromise = new Promise((resolve) => {
+                timer = setTimeout(() => {
+                    timedOut = true;
+                    resolve();
+                }, timeoutMs);
+                if (typeof timer.unref === 'function') timer.unref();
+            });
+            await Promise.race([inFlight, timeoutPromise]);
+        } else {
+            const deadline = Date.now() + timeoutMs;
+            while (processing && Date.now() < deadline) {
+                await new Promise((resolve) => {
+                    timer = setTimeout(resolve, 25);
+                    if (typeof timer.unref === 'function') timer.unref();
+                });
+            }
+            timedOut = processing;
+        }
+
+        if (timedOut) {
+            logger.warn({ timeoutMs, instanceId: INSTANCE_ID }, '[JobQueue] drain() alcanzó timeout con trabajo aún en vuelo');
+        } else {
+            logger.info({ instanceId: INSTANCE_ID }, '[JobQueue] drain() completado limpiamente');
+        }
+
+        return { drained: !timedOut, timedOut };
+    } finally {
+        if (timer) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    }
 };
 
 // ─── Handlers ───────────────────────────────────────────────────
@@ -851,183 +983,16 @@ registerHandler('consolidate-sql-data', async (payload) => {
     }
 });
 
-/**
- * Handler para el payout de earnings MCP al creador del nodo.
- *
- * El cobro al consumidor ya ocurrió atómicamente en `atomic_mcp_charge` /
- * `atomic_direct_mcp_charge` (que registran `creator_earnings_cents` en
- * `mcp_usage_log` pero NO acreditan al creador). Este handler acredita esos
- * earnings a `users.credits` y registra la transacción correspondiente.
- *
- * IDEMPOTENCIA CRÍTICA: el pago se guarda como transacción con
- * `reference_id = usageLogId` (referencia única del uso facturado). El
- * esquema real de `transactions` (alter_transactions_polymorphic.sql) admite
- * el tipo `'mcp_credit'` (y el índice único parcial
- * `idx_transactions_unique_mcp_credit` sobre `reference_id` impide duplicados
- * a nivel de base de datos). NO existe la columna `creator_paid_at` en
- * `mcp_usage_log`, así que la marca de pagado ES la transacción misma.
- *
- * Flujo:
- *   1. Validar payload: creatorId, amountCents (>0), usageLogId.
- *   2. Si ya existe una transacción con ese `reference_id` (tipo 'mcp_credit'
- *      o 'mcp_payout'), el pago YA se hizo → retornar { skipped: true }.
- *   3. Acreditar + registrar de forma atómica: se intenta primero la RPC
- *      `atomic_mcp_payout` (si está desplegada); si no existe, se hace
- *      read-modify-write con la verificación previa de transactions como
- *      guarda de idempotencia (el índice único de la BD es el respaldo final).
- *   4. Cualquier fallo real se relanza para que el worker reintente el job.
- */
-registerHandler('mcp-payout', async (payload, jobId) => {
-    const { creatorId, amountCents, usageLogId, mcpNodeId, description } = payload || {};
-
-    // 1. Validación del payload
-    if (!creatorId) {
-        throw new Error('mcp-payout: payload inválido — falta creatorId');
-    }
-    if (typeof amountCents !== 'number' || !Number.isFinite(amountCents) || amountCents <= 0) {
-        throw new Error(`mcp-payout: payload inválido — amountCents debe ser número > 0 (recibido: ${JSON.stringify(amountCents)})`);
-    }
-    if (!usageLogId) {
-        throw new Error('mcp-payout: payload inválido — falta usageLogId');
-    }
-
-    const referenceId = String(usageLogId);
-    const nodeId = mcpNodeId != null ? String(mcpNodeId) : null;
-    const txDescription = description || 'Ingreso por uso de MCP Tool';
-    const paidAt = new Date().toISOString();
-
-    // 2. Idempotencia: ¿ya se pagó este usage_log?
-    //    Se chequean ambos tipos (mcp_credit es el vigente en el esquema;
-    //    mcp_payout por si una versión previa lo hubiera usado).
-    const { data: existingTx, error: txQueryError } = await supabase
-        .from('transactions')
-        .select('id')
-        .eq('reference_id', referenceId)
-        .in('type', ['mcp_credit', 'mcp_payout'])
-        .maybeSingle();
-
-    if (txQueryError) throw txQueryError;
-
-    if (existingTx) {
-        logger.warn({ jobId, usageLogId, referenceId }, '[JobQueue] mcp-payout: pago ya registrado, se omite (idempotente)');
-        return { skipped: true, reason: 'already_paid', referenceId };
-    }
-
-    logger.info({ jobId, creatorId, amountCents, usageLogId }, '[JobQueue] mcp-payout: acreditando earnings al creador');
-
-    // 3. Acreditar créditos al creador + registrar la transacción atómicamente vía RPC.
-    const { error: rpcError } = await supabase.rpc('atomic_mcp_payout', {
-        p_creator_id: creatorId,
-        p_amount: amountCents,
-        p_description: txDescription,
-        p_usage_log_id: usageLogId,
-    });
-
-    if (rpcError) {
-        if (rpcError.code === '23505' || (rpcError.message && rpcError.message.includes('duplicate key'))) {
-            // unique_violation dentro de atomic_mcp_payout → ya se pagó.
-            logger.warn({ jobId, usageLogId, referenceId }, '[JobQueue] mcp-payout: RPC reportó duplicado, se omite');
-            return { skipped: true, reason: 'already_paid', referenceId };
-        }
-        throw rpcError;
-    }
-
-    const creditedViaRpc = true;
-
-    // 4. Marcar el uso como pagado. La columna `creator_paid_at` NO existe en
-    //    el esquema actual de mcp_usage_log; el marcador canónico de pago es
-    //    la transacción creada arriba. Si la columna existiera en el futuro,
-    //    se actualizaría aquí sin romper la idempotencia.
-    const { error: logUpdateError } = await supabase
-        .from('mcp_usage_log')
-        .update({ creator_paid_at: paidAt })
-        .eq('id', usageLogId);
-
-    if (logUpdateError && !(logUpdateError.message && logUpdateError.message.includes('column "creator_paid_at" does not exist'))) {
-        throw logUpdateError;
-    }
-
-    return {
-        credited: true,
-        creatorId,
-        amountCents,
-        usageLogId,
-        referenceId,
-        viaRpc: creditedViaRpc,
-        paidAt,
-    };
-});
-
-// ── Módulo de Adquisición de Aprendizaje Continuo ─────────────────────────────
-// Todos idempotentes (por observation_id / dedup_hash / confirmation_id).
-
-// Juez de utilidad muestreado (capa 2).
-registerHandler('utility-judge', async (payload) => {
-    const { ragId } = payload;
-    const UtilityJudgeService = require('./UtilityJudgeService');
-    return await UtilityJudgeService.runScheduled(ragId);
-});
-
-// Consolidación/poda del libro mayor (tabla de decisión benchmark×UX).
-registerHandler('utility-consolidate', async (payload) => {
-    const { ragId } = payload;
-    const UtilityLedgerService = require('./UtilityLedgerService');
-    const accumulated = await UtilityLedgerService.accumulateFromObservations(ragId);
-    // C1/A7: refrescar quórum de usuarios y estado de benchmark antes de decidir.
-    const benchmark = await UtilityLedgerService.syncBenchmarkState(ragId);
-    const recount = await UtilityLedgerService.recountQuorum(ragId);
-    const decisions = await UtilityLedgerService.consolidateAndPrune(ragId);
-    return { accumulated, benchmark, recount, decisions };
-});
-
-// Auto-validación E2 (P4.1): untested → flagged/confirmed vía juez multi-provider.
-registerHandler('utility-autovalidate', async (payload) => {
-    const { ragId } = payload;
-    const UtilityLedgerService = require('./UtilityLedgerService');
-    return await UtilityLedgerService.autoValidateUntested(ragId);
-});
-
-// Recalculo de votos MCP desde mcp_usage_log (S9–S11).
-registerHandler('mcp-vote-recalc', async (payload) => {
-    const { ragId, mcpNodeId } = payload || {};
-    if (mcpNodeId) {
-        const controlVotarNodoMCP = require('../controls/control_VotarNodoMCP');
-        return await controlVotarNodoMCP.recalcularVotosNodo(mcpNodeId);
-    }
-    const McpVoteService = require('./McpVoteService');
-    return await McpVoteService.recalculate(ragId);
-});
-
-// Embudo de captura E1 (solo actúa si autoCaptureEnabled === true).
-registerHandler('capture-funnel', async (payload) => {
-    const { ragId } = payload;
-    const CaptureFunnelService = require('./CaptureFunnelService');
-    return await CaptureFunnelService.run(ragId);
-});
-
-// Recompensas E3 (idempotente vía atomic_expansion_reward).
-registerHandler('expansion-reward', async (payload) => {
-    const { ragId } = payload;
-    const ExpansionRewardsService = require('./ExpansionRewardsService');
-    return await ExpansionRewardsService.payConfirmed(ragId);
-});
-
-// Rotación de claves de cifrado por lotes sobre Supabase Vault KMS (DT2).
-registerHandler('rotate-encryption-keys', async (payload = {}) => {
-    const { keyVaultService } = require('./security/KeyVaultService');
-    const { keyRotationWorker } = require('./security/KeyRotationWorker');
-    await keyVaultService.initialize({ bootstrapFromEnv: false });
-    return await keyRotationWorker.rotateAll({
-        targetVersion: payload.targetVersion,
-        commit: payload.commit !== false,
-        actorUserId: payload.actorUserId || null,
-    });
-});
+// Handlers modulares extraídos a `workers/handlers/` (D21):
+//   - mcp-payout, utility-judge, utility-consolidate, utility-autovalidate,
+//   - mcp-vote-recalc, capture-funnel, expansion-reward, rotate-encryption-keys
+registerExtractedHandlers(registerHandler);
 
 module.exports = {
     registerHandler,
     start,
     stop,
+    drain,
     pause,
     resume,
     isPaused,
@@ -1035,6 +1000,9 @@ module.exports = {
     enqueue,
     getJobStatus,
     claimNextJob,
+    processJob,
+    reconcileExpiredLocks,
     INSTANCE_ID,
+    HEARTBEAT_INTERVAL_MS,
     __getHandler: (type) => handlers.get(type)
 };

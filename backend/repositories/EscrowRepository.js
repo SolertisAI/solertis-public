@@ -2,6 +2,11 @@
 
 const BaseRepository = require('./BaseRepository');
 
+function isMissingRpcError(error) {
+  const code = String(error?.code || '');
+  return code === '42883' || code === 'PGRST202';
+}
+
 class EscrowRepository extends BaseRepository {
   constructor() {
     super('escrow_holds');
@@ -54,34 +59,32 @@ class EscrowRepository extends BaseRepository {
   }
 
   async settleHold(holdId, userId, realCostCents, ragId, platformFeeCents = 0, responsePayload = null) {
-    // Usar la RPC atómica de liquidación si existe
-    let rpcAttempted = false;
-    try {
-      const { data, error } = await this.supabase.rpc('atomic_settle_chat_escrow_with_fee', {
-        p_escrow_id: holdId,
-        p_real_cost_cents: realCostCents,
-        p_rag_id: ragId,
-        p_platform_fee_cents: platformFeeCents,
-        p_response_payload: responsePayload,
-      });
-      rpcAttempted = true;
-      // RPC respondió y fue exitosa → retornar directamente
-      if (!error && data && data.success !== false) return data;
-      // RPC respondió pero rechazó (ej. hold ya settled): lanzar para que el
-      // controller entre al catch y no responda 200 con liquidación fantasma.
-      // El error se propaga FUERA del try (no cae al fallback manual).
-      if (!error && data && data.success === false) {
-        const err = new Error(data.error || 'atomic_settle_chat_escrow_with_fee rechazó la liquidación');
-        err.statusCode = 409;
-        throw err;
-      }
-    } catch (err) {
-      // Si la RPC existe y respondió success:false, propagar el error real.
-      if (rpcAttempted && err && err.statusCode) throw err;
-      // Si la RPC no existe (o falla de red), caer al fallback manual.
+    // Usar la RPC atómica de liquidación
+    const { data, error } = await this.supabase.rpc('atomic_settle_chat_escrow_with_fee', {
+      p_escrow_id: holdId,
+      p_real_cost_cents: realCostCents,
+      p_rag_id: ragId,
+      p_platform_fee_cents: platformFeeCents,
+      p_response_payload: responsePayload,
+    });
+
+    // RPC respondió y fue exitosa → retornar directamente
+    if (!error && data && data.success !== false) return data;
+
+    // RPC respondió pero rechazó (ej. hold ya settled): propagar 409 sin tocar fallback.
+    if (!error && data && data.success === false) {
+      const err = new Error(data.error || 'atomic_settle_chat_escrow_with_fee rechazó la liquidación');
+      err.statusCode = 409;
+      throw err;
     }
 
-    // ── Fallback manual (la RPC atómica falló: red/timeout/versión antigua) ──
+    // Fail-closed: el fallback JS no atómico SOLO se permite en NODE_ENV === 'test'
+    // cuando la RPC no existe (42883 / PGRST202). Cualquier otro error se propaga inmediatamente.
+    if (!(process.env.NODE_ENV === 'test' && isMissingRpcError(error))) {
+      this._throwIfError(error || new Error('atomic_settle_chat_escrow_with_fee falló: respuesta inválida'), `settleHold(${holdId})`);
+    }
+
+    // ── Fallback manual (EXCLUSIVO test + RPC ausente 42883/PGRST202) ──
     // Fix C1: fallback atómico-condicional.
     // 1) Leer el hold ANTES de liquidar para conocer el monto retenido y poder
     //    reembolsar el sobrante (estimated - real) al consumidor. La RPC
@@ -103,7 +106,7 @@ class EscrowRepository extends BaseRepository {
     // 2) UPDATE condicional: SOLO aplica si el hold sigue `held` y pertenece al
     //    usuario. Si otra operación (retry, reconciliación) ya lo liquidó, no
     //    pisamos su estado.
-    const { data: updated, error } = await this.supabase
+    const { data: updated, error: updateError } = await this.supabase
       .from(this.table)
       .update({
         status: 'settled',
@@ -117,8 +120,8 @@ class EscrowRepository extends BaseRepository {
       .select('id, amount_cents')
       .single();
 
-    if (error) {
-      this._throwIfError(error, `settleHold(${holdId})`);
+    if (updateError) {
+      this._throwIfError(updateError, `settleHold(${holdId})`);
     }
 
     if (!updated) {
@@ -164,8 +167,9 @@ class EscrowRepository extends BaseRepository {
 
     if (!rpcError) return data;
 
-    // Fallback manual: obtener el hold, reembolsar créditos, marcar como refunded
-    if (rpcError.message && rpcError.message.includes('function "atomic_refund_escrow_hold"')) {
+    // Fail-closed: el fallback manual SOLO se permite en NODE_ENV === 'test'
+    // cuando la función RPC no existe (42883 / PGRST202).
+    if (process.env.NODE_ENV === 'test' && isMissingRpcError(rpcError)) {
       // RPC no existe — fallback manual
       const { data: hold } = await this.supabase
         .from(this.table)

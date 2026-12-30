@@ -324,6 +324,7 @@ class SystemHealthGovernor {
 
     this._currentState = this._states[STATE_NAMES.NORMAL];
     this._recoverySinceMs = null;
+    this._lastJobQueueFailed = null;
     this._manualOverride = null; // { state, reason, actor, setAt } | null
     this._observers = new Set();
     this._decisionHistory = [];
@@ -587,7 +588,7 @@ class SystemHealthGovernor {
   }
 
   /**
-   * Evalúa señales de colas/dependencias (dead letters).
+   * Evalúa señales de colas/dependencias (dead letters y delta de job_queue failed).
    * @param {object} [snapshot]
    */
   evaluateAuxiliaryAlerts(snapshot = this.collector.getSnapshot()) {
@@ -603,6 +604,37 @@ class SystemHealthGovernor {
         snapshot,
         timestamp: new Date(this.nowFn()).toISOString(),
       });
+    }
+
+    // D12: Alerta por delta de fallos en job_queue (baseline silencioso en la primera muestra)
+    const queuesSampled = snapshot?.queues?.sampledAt !== null;
+    const rawJobQueueFailed = snapshot?.queues?.jobQueue?.failed ?? snapshot?.queues?.jobQueue?.deadLetter;
+    if (queuesSampled && rawJobQueueFailed !== undefined && rawJobQueueFailed !== null) {
+      const currentFailed = Number(rawJobQueueFailed);
+      if (Number.isFinite(currentFailed)) {
+        if (this._lastJobQueueFailed === null) {
+          this._lastJobQueueFailed = currentFailed;
+        } else {
+          const previousFailed = this._lastJobQueueFailed;
+          if (currentFailed > previousFailed) {
+            const delta = currentFailed - previousFailed;
+            this.notifyObservers({
+              type: 'job_queue_failed',
+              incidentKey: 'job_queue_failed',
+              state: this._currentState.name,
+              reason: `job_queue registró +${delta} nuevo(s) job(s) en estado failed (${previousFailed} -> ${currentFailed})`,
+              delta,
+              previousCount: previousFailed,
+              currentCount: currentFailed,
+              actionsTaken: ['Los jobs fallidos permanecen retenidos en job_queue para inspección o replay administrativo'],
+              requiresHumanAction: true,
+              snapshot,
+              timestamp: new Date(this.nowFn()).toISOString(),
+            });
+          }
+          this._lastJobQueueFailed = currentFailed;
+        }
+      }
     }
   }
 

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import {
   getRegistry,
   onRegistryChange,
+  loadRegistry,
   getProviderOptions,
   getProviderModelIds,
   getEmbeddingModelIds,
@@ -12,32 +13,36 @@ import {
   type RegistryProviderOption,
 } from "@/data/modelRegistry";
 
+function useRegistrySubscription(): void {
+  const [, setVersion] = useState(0);
+  useEffect(() => {
+    const unsubscribe = onRegistryChange(() => setVersion((v) => v + 1));
+    void loadRegistry();
+    return unsubscribe;
+  }, []);
+}
+
 export function useRegistry(): RegistryResponse {
-  const [version, setVersion] = useState(0);
-  useEffect(() => onRegistryChange(() => setVersion(v => v + 1)), []);
+  useRegistrySubscription();
   return getRegistry();
 }
 
 export function useProviderOptions(): RegistryProviderOption[] {
-  const [_v, setVersion] = useState(0);
-  useEffect(() => onRegistryChange(() => setVersion(v => v + 1)), []);
+  useRegistrySubscription();
   return getProviderOptions();
 }
 
 export function useProviderModelIds(): Record<string, string[]> {
-  const [_v, setVersion] = useState(0);
-  useEffect(() => onRegistryChange(() => setVersion(v => v + 1)), []);
+  useRegistrySubscription();
   return getProviderModelIds();
 }
 
 export function useEmbeddingModelIds(): Record<string, string[]> {
-  const [_v, setVersion] = useState(0);
-  useEffect(() => onRegistryChange(() => setVersion(v => v + 1)), []);
+  useRegistrySubscription();
   return getEmbeddingModelIds();
 }
 
 export function useEmbeddingProviders(): RegistryProviderOption[] {
-  const [_v, setVersion] = useState(0);
-  useEffect(() => onRegistryChange(() => setVersion(v => v + 1)), []);
+  useRegistrySubscription();
   return getEmbeddingProviders();
 }

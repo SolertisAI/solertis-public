@@ -4,6 +4,16 @@ import { snakeToCamelRag, type RagNetwork } from "@/data/rags";
 
 const DEFAULT_STALE_TIME = 5 * 60 * 1000; // 5 minutes
 
+export function shouldRetryRagQuery(failureCount: number, err: unknown): boolean {
+  const status =
+    (err as { statusCode?: number; status?: number } | null | undefined)?.statusCode ??
+    (err as { status?: number } | null | undefined)?.status;
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    return false;
+  }
+  return failureCount < 2;
+}
+
 export function useRags(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["rags"],
@@ -16,8 +26,8 @@ export function useRags(options: { enabled?: boolean } = {}) {
     },
     enabled: options.enabled !== false,
     staleTime: DEFAULT_STALE_TIME,
-    retry: 2,
-    refetchOnWindowFocus: true,
+    retry: shouldRetryRagQuery,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -62,7 +72,8 @@ export function useRag(id: string) {
     },
     enabled: !!id,
     staleTime: DEFAULT_STALE_TIME,
-    refetchOnWindowFocus: true,
+    retry: shouldRetryRagQuery,
+    refetchOnWindowFocus: false,
     refetchInterval: (query) => {
       const ragData = query?.state?.data as RagNetwork | null | undefined;
       if (!ragData) return false;

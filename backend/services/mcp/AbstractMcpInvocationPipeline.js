@@ -195,7 +195,7 @@ class AbstractMcpInvocationPipeline {
   }
 
   async completeSuccess(node, billingResult, input, outputJson, durationMs) {
-    await this.mcpNodeRepository.updateUsageLogSuccess(billingResult.usageLogId, {
+    const res = await this.mcpNodeRepository.updateUsageLogSuccess(billingResult.usageLogId, {
       outputJson,
       durationMs,
       inputJson: input,
@@ -203,11 +203,17 @@ class AbstractMcpInvocationPipeline {
       creatorEarningsCents: billingResult.creatorEarningsCents,
     });
 
+    const settled = typeof res?.settled === 'boolean' ? res.settled : true;
+    billingResult.settled = settled;
+    billingResult.currentStatus = res?.currentStatus || (settled ? 'success' : null);
+
     await this.mcpNodeRepository.incrementMetricsAtomic(
       node.id,
-      billingResult.chargeCents,
+      settled ? billingResult.chargeCents : 0,
       node
     );
+
+    return { settled, currentStatus: billingResult.currentStatus };
   }
 
   async handleFailure(billingStrategy, usageLogId, errorMsg) {

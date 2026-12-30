@@ -65,6 +65,19 @@ class control_AuditarFinanzasYTesoreria {
     return this._etlEngine || getDefaultEtlEngine();
   }
 
+  async _invalidateDashboardCacheBestEffort() {
+    if (this.analyticsCtx && typeof this.analyticsCtx.invalidateDashboardCache === 'function') {
+      try {
+        await this.analyticsCtx.invalidateDashboardCache();
+      } catch (err) {
+        this.logger.warn(
+          { err: err?.message || String(err) },
+          '[control_AuditarFinanzasYTesoreria] Error invalidando caché de dashboard (best-effort)'
+        );
+      }
+    }
+  }
+
   async _publishFinancialEventBestEffort(eventInput) {
     if (!this.eventBus || typeof this.eventBus.publish !== 'function') return;
     try {
@@ -131,6 +144,7 @@ class control_AuditarFinanzasYTesoreria {
       },
     });
 
+    await this._invalidateDashboardCacheBestEffort();
     return result;
   }
 
@@ -161,11 +175,14 @@ class control_AuditarFinanzasYTesoreria {
       },
     });
 
+    await this._invalidateDashboardCacheBestEffort();
     return expense;
   }
 
   async deleteExpense(_authCtx, id) {
-    return this.expenseRepo.deleteExpense(id);
+    const result = await this.expenseRepo.deleteExpense(id);
+    await this._invalidateDashboardCacheBestEffort();
+    return result;
   }
 
   async getAssets(_authCtx) {
@@ -194,11 +211,14 @@ class control_AuditarFinanzasYTesoreria {
       },
     });
 
+    await this._invalidateDashboardCacheBestEffort();
     return asset;
   }
 
   async deleteAsset(_authCtx, id) {
-    return this.assetRepo.deleteAsset(id);
+    const result = await this.assetRepo.deleteAsset(id);
+    await this._invalidateDashboardCacheBestEffort();
+    return result;
   }
 
   async runCostEtl(_authCtx, periodParams = {}) {
@@ -220,12 +240,15 @@ class control_AuditarFinanzasYTesoreria {
       },
     });
 
+    await this._invalidateDashboardCacheBestEffort();
     return result;
   }
 
   async importCsv(_authCtx, filePath) {
     const adapter = this.csvAdapterFactory();
-    return adapter.importAndPersist(filePath);
+    const result = await adapter.importAndPersist(filePath);
+    await this._invalidateDashboardCacheBestEffort();
+    return result;
   }
 
   async depositAdmin(_authCtx, targetUserId, amount) {

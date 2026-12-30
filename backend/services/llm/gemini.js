@@ -51,7 +51,8 @@ const geminiChat = async (prompt, opts = {}) => {
                     temperature,
                     maxOutputTokens: maxTokens
                 }
-            })
+            }),
+            ...(opts.signal ? { signal: opts.signal } : {}),
         }
     );
 
@@ -78,7 +79,7 @@ const geminiChat = async (prompt, opts = {}) => {
  * @param {string|null} [customModel]
  * @returns {Promise<number[]>} Vector de embedding
  */
-const googleEmbedding = async (text, customApiKey = null, customModel = null) => {
+const googleEmbedding = async (text, customApiKey = null, customModel = null, opts = {}) => {
     if (process.env.NODE_ENV === 'test' || (customApiKey && customApiKey.includes('dummy'))) {
         return Array(1536).fill(0.1);
     }
@@ -99,7 +100,8 @@ const googleEmbedding = async (text, customApiKey = null, customModel = null) =>
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 content: { parts: [{ text }] }
-            })
+            }),
+            ...(opts?.signal ? { signal: opts.signal } : {}),
         }
     );
 

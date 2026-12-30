@@ -369,27 +369,154 @@ class PayPalService {
   }
 
   /**
-   * Verifica la firma de un webhook de PayPal.
+   * Verifica la firma de un webhook de PayPal (fail-closed).
    *
-   * PayPal usa dos mecanismos, indicados por el header `paypal-auth-algo`:
-   *  - HS256: HMAC-SHA256 con el "Webhook Secret" de tu app (requiere guardar
-   *           PAYPAL_WEBHOOK_ID y PAYPAL_WEBHOOK_SECRET).
-   *  - SHA256withRSA: firma RSA de PayPal verificada contra su certificado
-   *           público (header `paypal-cert-url`). NO requiere guardar secret.
+   * - En `NODE_ENV === 'production'`: SIEMPRE rechaza `HS256`.
+   * - Cuando `this.getActiveEnv() === 'live'` o existe `PAYPAL_WEBHOOK_ID` (para firmas no-HS256),
+   *   verifica exclusivamente vía API oficial `POST /v1/notifications/verify-webhook-signature`.
+   * - En entornos no productivos (`!production`), conserva `_verifyHs256` cuando `authAlgo === 'HS256'`
+   *   y `PAYPAL_WEBHOOK_SECRET` está configurado (compatibilidad de tests).
    *
    * @param {object} headers - headers HTTP de la petición
    * @param {string|Buffer} rawBody - cuerpo crudo (sin parsear)
    * @returns {Promise<boolean>}
    */
-  async verifyWebhook(headers, rawBody) {
-    const algo = String(headers["paypal-auth-algo"] || "").toUpperCase();
+  async verifyWebhook(headers = {}, rawBody) {
+    const rawAlgo = String(headers["paypal-auth-algo"] || "").trim();
+    const algo = rawAlgo.toUpperCase();
+    const isProd = process.env.NODE_ENV === "production";
+    const resolvedEnv = this.getActiveEnv();
+    const webhookId = process.env.PAYPAL_WEBHOOK_ID || this.webhookId;
+    const webhookSecret = process.env.PAYPAL_WEBHOOK_SECRET;
+
+    if (!algo) {
+      return false;
+    }
+
+    // En producción SIEMPRE se rechaza HS256 (solo verificación oficial PayPal).
     if (algo === "HS256") {
+      if (isProd || !webhookSecret) {
+        return false;
+      }
       return this._verifyHs256(headers, rawBody);
     }
-    if (algo === "SHA256WITHRSA") {
-      return this._verifyRsa(headers, rawBody);
+
+    if (algo !== "SHA256WITHRSA") {
+      return false;
     }
+
+    const transmissionId = headers["paypal-transmission-id"];
+    const transmissionTime = headers["paypal-transmission-time"];
+    const certUrl = headers["paypal-cert-url"];
+    const transmissionSig = headers["paypal-transmission-sig"];
+
+    if (!transmissionId || !transmissionTime || !certUrl || !transmissionSig) {
+      return false;
+    }
+
+    if (!this._isTimestampFresh(transmissionTime)) {
+      return false;
+    }
+
+    // SSRF guard: solo HTTPS y dominios oficiales de PayPal.
+    if (!this._isOfficialPayPalCertUrl(certUrl)) {
+      return false;
+    }
+
+    // En live/producción o cuando PAYPAL_WEBHOOK_ID está configurado, exigir webhookId
+    // y verificar exclusivamente vía /v1/notifications/verify-webhook-signature.
+    if (isProd || resolvedEnv === "live" || Boolean(webhookId)) {
+      if (!webhookId) {
+        return false;
+      }
+      return this._verifyViaPayPalApi({
+        authAlgo: rawAlgo,
+        certUrl,
+        transmissionId,
+        transmissionSig,
+        transmissionTime,
+        webhookId,
+        rawBody,
+      });
+    }
+
+    // Fail-closed si no hay webhookId ni entorno verificable
     return false;
+  }
+
+  /**
+   * Valida que `paypal-cert-url` apunte por HTTPS a un dominio oficial de PayPal.
+   * @private
+   */
+  _isOfficialPayPalCertUrl(certUrl) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(certUrl);
+    } catch (_err) {
+      return false;
+    }
+    if (parsedUrl.protocol !== "https:") return false;
+
+    const host = parsedUrl.hostname.toLowerCase();
+    return (
+      host === "paypal.com" ||
+      host.endsWith(".paypal.com") ||
+      host.endsWith(".paypalobjects.com")
+    );
+  }
+
+  /**
+   * Verifica la firma de un webhook llamando al endpoint oficial de PayPal
+   * `POST /v1/notifications/verify-webhook-signature`.
+   * @private
+   */
+  async _verifyViaPayPalApi({
+    authAlgo,
+    certUrl,
+    transmissionId,
+    transmissionSig,
+    transmissionTime,
+    webhookId,
+    rawBody,
+  }) {
+    let webhookEvent;
+    try {
+      const bodyStr = Buffer.isBuffer(rawBody) ? rawBody.toString("utf8") : String(rawBody);
+      webhookEvent = JSON.parse(bodyStr);
+    } catch (_err) {
+      return false;
+    }
+
+    if (!webhookEvent || typeof webhookEvent !== "object") {
+      return false;
+    }
+
+    try {
+      const token = await this.getAccessToken();
+      const res = await fetch(`${this.getApiBase()}/v1/notifications/verify-webhook-signature`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          auth_algo: authAlgo,
+          cert_url: certUrl,
+          transmission_id: transmissionId,
+          transmission_sig: transmissionSig,
+          transmission_time: transmissionTime,
+          webhook_id: webhookId,
+          webhook_event: webhookEvent,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => null);
+      return data?.verification_status === "SUCCESS";
+    } catch (_err) {
+      return false;
+    }
   }
 
   /**
